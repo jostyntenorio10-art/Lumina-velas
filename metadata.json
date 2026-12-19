@@ -1,0 +1,6 @@
+{
+  "name": "Albacora — Encebollados, Empanadas y Morocho",
+  "description": "Tienda en línea de encebollado tradicional ecuatoriano, empanadas artesanales de pollo, carne o queso y morocho caliente con pago por transferencia Banco Pichincha y Banco Guayaquil.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
