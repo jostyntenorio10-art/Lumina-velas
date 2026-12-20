@@ -6,10 +6,7 @@ var __export = (target, all) => {
 
 // src/app.ts
 import express from "express";
-
-// src/routes/publicRoutes.ts
-import { Router } from "express";
-import { asc, eq as eq5 } from "drizzle-orm";
+import { sql as sql3 } from "drizzle-orm";
 
 // src/db/index.ts
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -331,32 +328,51 @@ var paymentsRelations = relations(payments, ({ one, many }) => ({
 }));
 
 // src/db/index.ts
-function getConnectionUrl() {
-  const candidates = [
-    process.env["DATABASE_URL"],
-    process.env["POSTGRES_URL"],
-    process.env["SUPABASE_DB_URL"],
-    process.env["POSTGRES_URL_NON_POOLING"]
+function getConnectionUrlInfo() {
+  const keys = [
+    "POSTGRES_URL",
+    "DATABASE_URL",
+    "SUPABASE_DB_URL",
+    "POSTGRES_PRISMA_URL",
+    "STORAGE_POSTGRES_URL",
+    "STORAGE_DATABASE_URL",
+    "POSTGRES_URL_NON_POOLING"
   ];
-  for (const val of candidates) {
-    const trimmed = val?.trim();
+  for (const key of keys) {
+    const trimmed = process.env[key]?.trim();
     if (trimmed && /^postgres(ql)?:\/\//i.test(trimmed)) {
-      return trimmed;
+      return { url: trimmed, source: key };
     }
   }
-  return void 0;
+  return { url: void 0, source: null };
+}
+function sanitizeConnectionUrlForPg(rawUrl) {
+  const isLocalHost = /@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(rawUrl);
+  const sslModeDisable = /[?&]sslmode=disable/i.test(rawUrl);
+  if (isLocalHost || sslModeDisable) {
+    return { connectionString: rawUrl, useSsl: false };
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.searchParams.delete("sslmode");
+    parsed.searchParams.delete("sslcert");
+    parsed.searchParams.delete("sslkey");
+    parsed.searchParams.delete("sslrootcert");
+    return { connectionString: parsed.toString(), useSsl: true };
+  } catch {
+    return { connectionString: rawUrl, useSsl: true };
+  }
 }
 var createPool = () => {
   if (!global._postgresPool) {
-    const connectionString = getConnectionUrl();
+    const { url: rawUrl } = getConnectionUrlInfo();
     const isServerless = Boolean(process.env["VERCEL"]);
     const maxConnections = isServerless ? 3 : 10;
-    if (connectionString) {
-      const isLocalHost = /@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(connectionString);
-      const sslModeDisable = /[?&]sslmode=disable/i.test(connectionString);
+    if (rawUrl) {
+      const { connectionString, useSsl } = sanitizeConnectionUrlForPg(rawUrl);
       global._postgresPool = new Pool({
         connectionString,
-        ssl: isLocalHost || sslModeDisable ? false : { rejectUnauthorized: false },
+        ssl: useSsl ? { rejectUnauthorized: false } : false,
         max: maxConnections,
         connectionTimeoutMillis: 15e3
       });
@@ -378,6 +394,10 @@ var createPool = () => {
 };
 var pool = createPool();
 var db = drizzle(pool, { schema: schema_exports });
+
+// src/routes/publicRoutes.ts
+import { Router } from "express";
+import { asc, eq as eq5 } from "drizzle-orm";
 
 // src/db/seed.ts
 import { count, eq, sql as sql2 } from "drizzle-orm";
@@ -3258,8 +3278,28 @@ function createApp() {
       }
     })
   );
-  app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, service: "lumina-velas-ecommerce" });
+  app.get("/api/health", async (_req, res) => {
+    const connInfo = getConnectionUrlInfo();
+    const hasSqlHost = Boolean(process.env["SQL_HOST"]?.trim());
+    let dbConnected = false;
+    let dbErrorCode = null;
+    try {
+      await db.execute(sql3`SELECT 1 AS ok`);
+      dbConnected = true;
+    } catch (err) {
+      const e = err;
+      dbErrorCode = e?.code || e?.name || (!connInfo.source && !hasSqlHost ? "MISSING_DB_CONFIG" : "DB_ERROR");
+    }
+    const paymentConfig = getPublicPaymentConfig();
+    res.json({
+      ok: dbConnected,
+      service: "lumina-velas-ecommerce",
+      dbConnected,
+      dbErrorCode,
+      dbSource: connInfo.source ?? (hasSqlHost ? "SQL_HOST" : null),
+      payphoneConfigured: paymentConfig.payphoneConfigured,
+      payphoneBoxConfigured: paymentConfig.payphoneBoxConfigured
+    });
   });
   app.use("/api", publicRoutes);
   app.use("/api/admin", adminRoutes);

@@ -6,39 +6,64 @@ declare global {
   var _postgresPool: Pool | undefined;
 }
 
-function getConnectionUrl(): string | undefined {
-  const candidates = [
-    process.env['DATABASE_URL'],
-    process.env['POSTGRES_URL'],
-    process.env['SUPABASE_DB_URL'],
-    process.env['POSTGRES_URL_NON_POOLING'],
+export function getConnectionUrlInfo(): {
+  url: string | undefined;
+  source: string | null;
+} {
+  const keys = [
+    'POSTGRES_URL',
+    'DATABASE_URL',
+    'SUPABASE_DB_URL',
+    'POSTGRES_PRISMA_URL',
+    'STORAGE_POSTGRES_URL',
+    'STORAGE_DATABASE_URL',
+    'POSTGRES_URL_NON_POOLING',
   ];
-  for (const val of candidates) {
-    const trimmed = val?.trim();
+  for (const key of keys) {
+    const trimmed = process.env[key]?.trim();
     if (trimmed && /^postgres(ql)?:\/\//i.test(trimmed)) {
-      return trimmed;
+      return { url: trimmed, source: key };
     }
   }
-  return undefined;
+  return { url: undefined, source: null };
+}
+
+function sanitizeConnectionUrlForPg(rawUrl: string): {
+  connectionString: string;
+  useSsl: boolean;
+} {
+  const isLocalHost = /@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(rawUrl);
+  const sslModeDisable = /[?&]sslmode=disable/i.test(rawUrl);
+
+  if (isLocalHost || sslModeDisable) {
+    return { connectionString: rawUrl, useSsl: false };
+  }
+
+  try {
+    const parsed = new URL(rawUrl);
+    // node-postgres overrides ssl:{rejectUnauthorized:false} when sslmode is present in the URL,
+    // which causes SELF_SIGNED_CERT_IN_CHAIN errors on Supabase/Vercel managed Postgres.
+    parsed.searchParams.delete('sslmode');
+    parsed.searchParams.delete('sslcert');
+    parsed.searchParams.delete('sslkey');
+    parsed.searchParams.delete('sslrootcert');
+    return { connectionString: parsed.toString(), useSsl: true };
+  } catch {
+    return { connectionString: rawUrl, useSsl: true };
+  }
 }
 
 export const createPool = () => {
   if (!global._postgresPool) {
-    const connectionString = getConnectionUrl();
+    const { url: rawUrl } = getConnectionUrlInfo();
     const isServerless = Boolean(process.env['VERCEL']);
     const maxConnections = isServerless ? 3 : 10;
 
-    if (connectionString) {
-      const isLocalHost =
-        /@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(connectionString);
-      const sslModeDisable = /[?&]sslmode=disable/i.test(connectionString);
-
+    if (rawUrl) {
+      const { connectionString, useSsl } = sanitizeConnectionUrlForPg(rawUrl);
       global._postgresPool = new Pool({
         connectionString,
-        ssl:
-          isLocalHost || sslModeDisable
-            ? false
-            : { rejectUnauthorized: false },
+        ssl: useSsl ? { rejectUnauthorized: false } : false,
         max: maxConnections,
         connectionTimeoutMillis: 15000,
       });
