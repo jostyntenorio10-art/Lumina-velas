@@ -4,6 +4,8 @@ import {
   CANDLE_AROMAS,
   CANDLE_COLORS,
   CANDLE_LABEL_STYLES,
+  MAX_ITEM_QUANTITY,
+  MIN_ORDER_QUANTITY,
 } from '../data/menu';
 import {
   CandleAroma,
@@ -80,7 +82,7 @@ export const CandleModal: React.FC<CandleModalProps> = ({
   const [customLabelStyle, setCustomLabelStyle] = useState<CandleLabelStyle>(
     initialCustomLabelStyle ?? 'Vinil en el envase'
   );
-  const [quantity, setQuantity] = useState(1);
+  const [quantity, setQuantity] = useState(MIN_ORDER_QUANTITY);
   const [notes, setNotes] = useState('');
   const [aromaError, setAromaError] = useState<string | null>(null);
   const [colorError, setColorError] = useState<string | null>(null);
@@ -109,7 +111,7 @@ export const CandleModal: React.FC<CandleModalProps> = ({
       setCustomLabelRequested(Boolean(initialCustomLabelRequested));
       setCustomLabelText(initialCustomLabelText ?? '');
       setCustomLabelStyle(initialCustomLabelStyle ?? 'Vinil en el envase');
-      setQuantity(1);
+      setQuantity(MIN_ORDER_QUANTITY);
       setNotes('');
       setAromaError(null);
       setColorError(null);
@@ -523,35 +525,43 @@ export const CandleModal: React.FC<CandleModalProps> = ({
           </div>
 
           {/* Quantity + Confirm CTA */}
-          <div className="flex items-center gap-3 pt-2 border-t border-stone-200">
-            <div className="flex items-center rounded-lg border border-stone-300 bg-white">
+          <div className="space-y-2.5 pt-2 border-t border-stone-200">
+            <p className="text-[12px] font-medium text-[#8c5f2b]">
+              Pedido mínimo: {MIN_ORDER_QUANTITY} velas en total (puedes combinar
+              modelos, aromas y colores).
+            </p>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center rounded-lg border border-stone-300 bg-white">
+                <button
+                  type="button"
+                  aria-label="Reducir cantidad"
+                  onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                  className="flex h-11 w-10 items-center justify-center text-stone-700 hover:bg-stone-50 cursor-pointer"
+                >
+                  <Minus className="h-4 w-4" />
+                </button>
+                <span className="w-10 text-center text-[14.5px] font-bold tabular-nums">
+                  {quantity}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Aumentar cantidad"
+                  onClick={() =>
+                    setQuantity((q) => Math.min(MAX_ITEM_QUANTITY, q + 1))
+                  }
+                  className="flex h-11 w-10 items-center justify-center text-stone-700 hover:bg-stone-50 cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+              </div>
+
               <button
-                type="button"
-                aria-label="Reducir cantidad"
-                onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                className="flex h-11 w-10 items-center justify-center text-stone-700 hover:bg-stone-50 cursor-pointer"
+                type="submit"
+                className="flex-1 inline-flex h-11 items-center justify-center rounded-lg bg-[#d4a973] px-5 text-[14px] font-bold text-[#16100a] hover:bg-[#dfc095] active:scale-[0.99] transition-colors cursor-pointer tabular-nums"
               >
-                <Minus className="h-4 w-4" />
-              </button>
-              <span className="w-8 text-center text-[14.5px] font-bold tabular-nums">
-                {quantity}
-              </span>
-              <button
-                type="button"
-                aria-label="Aumentar cantidad"
-                onClick={() => setQuantity((q) => Math.min(50, q + 1))}
-                className="flex h-11 w-10 items-center justify-center text-stone-700 hover:bg-stone-50 cursor-pointer"
-              >
-                <Plus className="h-4 w-4" />
+                Agregar ({resolvedAroma.split(' ')[0]}) · {formatUSD(product.price * quantity)}
               </button>
             </div>
-
-            <button
-              type="submit"
-              className="flex-1 inline-flex h-11 items-center justify-center rounded-lg bg-[#d4a973] px-5 text-[14px] font-bold text-[#16100a] hover:bg-[#dfc095] active:scale-[0.99] transition-colors cursor-pointer tabular-nums"
-            >
-              Agregar ({resolvedAroma.split(' ')[0]}) · {formatUSD(product.price * quantity)}
-            </button>
           </div>
         </form>
       </div>

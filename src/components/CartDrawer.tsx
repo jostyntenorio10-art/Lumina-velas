@@ -21,7 +21,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { CANDLE_AROMAS, CANDLE_COLORS } from '../data/menu';
+import { CANDLE_AROMAS, CANDLE_COLORS, MIN_ORDER_QUANTITY } from '../data/menu';
 import {
   CandleAroma,
   CandleColor,
@@ -263,6 +263,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
   if (!isOpen) return null;
 
+  const totalCandleQty = items.reduce((sum, item) => sum + item.quantity, 0);
+  const meetsMinQty = totalCandleQty >= MIN_ORDER_QUANTITY;
+  const remainingToMin = Math.max(0, MIN_ORDER_QUANTITY - totalCandleQty);
   const clientSubtotalCents = Math.round(
     items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0) * 100
   );
@@ -340,6 +343,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!meetsMinQty) {
+      setFormError(
+        `El pedido mínimo es de ${MIN_ORDER_QUANTITY} velas en total (te faltan ${remainingToMin}).`
+      );
+      setStep('cart');
+      return;
+    }
     setFormError(null);
     setSubmitting(true);
 
@@ -1976,6 +1986,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           <div className="border-t border-slate-200 bg-slate-50 px-5 py-4 space-y-3">
             <div className="space-y-1 text-[13.5px]">
               <div className="flex justify-between text-slate-600">
+                <span>Cantidad total</span>
+                <span
+                  className={`tabular-nums font-semibold ${
+                    meetsMinQty ? 'text-emerald-700' : 'text-amber-700'
+                  }`}
+                >
+                  {totalCandleQty} / {MIN_ORDER_QUANTITY} mínimas
+                </span>
+              </div>
+              <div className="flex justify-between text-slate-600">
                 <span>Subtotal</span>
                 <span className="tabular-nums font-medium">
                   {formatCentsUSD(displaySubtotalCents)}
@@ -1999,13 +2019,30 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </div>
             </div>
 
+            {!meetsMinQty && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[12.5px] font-medium text-amber-900"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" />
+                <span>
+                  Agrega {remainingToMin}{' '}
+                  {remainingToMin === 1 ? 'vela más' : 'velas más'} para alcanzar
+                  el pedido mínimo de {MIN_ORDER_QUANTITY} velas (puedes combinar
+                  modelos, aromas y colores).
+                </span>
+              </div>
+            )}
+
             <button
               type="button"
+              disabled={!meetsMinQty}
               onClick={() => {
+                if (!meetsMinQty) return;
                 setFormError(null);
                 setStep('checkout');
               }}
-              className="w-full inline-flex h-12 items-center justify-center rounded-xl bg-slate-950 px-5 text-[14px] font-bold text-white hover:bg-slate-800 transition-colors cursor-pointer"
+              className="w-full inline-flex h-12 items-center justify-center rounded-xl bg-slate-950 px-5 text-[14px] font-bold text-white hover:bg-slate-800 disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               Continuar con Datos de Entrega
             </button>

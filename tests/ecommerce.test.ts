@@ -35,7 +35,7 @@ async function createTestOrder(overrides: Record<string, any> = {}) {
     items: [
       {
         slug: 'vela-frasco-osito-flores',
-        quantity: 1,
+        quantity: 3,
         candleAroma: 'Vainilla & Canela',
         candleColor: 'Rosa Pastel',
         customLabelRequested: true,
@@ -44,7 +44,7 @@ async function createTestOrder(overrides: Record<string, any> = {}) {
       },
       {
         slug: 'vela-cupcake-caramelo',
-        quantity: 1,
+        quantity: 2,
         candleAroma: 'Café & Caramelo',
         candleColor: 'Original de la Foto',
         customLabelRequested: false,
@@ -113,7 +113,7 @@ function mockPayphonePrepareAndConfirm(options: {
   }) as typeof fetch;
 }
 
-describe('Lumina Velas E-Commerce, Personalización & PayPhone Cajita de Pagos (18 Scenarios)', () => {
+describe('Lumina Velas E-Commerce, Personalización & PayPhone Cajita de Pagos (19 Scenarios)', () => {
   beforeAll(async () => {
     const app = createApp();
     server = http.createServer(app);
@@ -205,7 +205,7 @@ describe('Lumina Velas E-Commerce, Personalización & PayPhone Cajita de Pagos (
     expect(data.items[0].candleColor).toBe('Rosa Pastel');
     expect(data.items[0].customLabelRequested).toBe(true);
     expect(data.items[0].customLabelText).toBe('Bautizo Sofía');
-    const expectedSubtotal = ositoPriceCents + cupcakePriceCents;
+    const expectedSubtotal = 3 * ositoPriceCents + 2 * cupcakePriceCents;
     expect(data.order.subtotalCents).toBe(expectedSubtotal);
     expect(data.order.totalCents).toBe(expectedSubtotal);
   });
@@ -650,24 +650,24 @@ describe('Lumina Velas E-Commerce, Personalización & PayPhone Cajita de Pagos (
       items: [
         {
           slug: 'vela-frasco-osito-flores',
-          quantity: 2,
+          quantity: 5,
           candleAroma: 'Vainilla & Canela',
           candleColor: 'Marfil Crema',
           customLabelRequested: false,
           unitPrice: 0.01,
           priceCents: 1,
-          lineTotalCents: 2,
+          lineTotalCents: 5,
         },
       ],
-      subtotalCents: 2,
+      subtotalCents: 5,
       deliveryFeeCents: 0,
-      totalCents: 2,
+      totalCents: 5,
       paymentStatus: 'APPROVED',
       operationalStatus: 'PAGADO',
     });
 
     expect(resp.status).toBe(201);
-    const expectedSubtotal = 2 * ositoPriceCents;
+    const expectedSubtotal = 5 * ositoPriceCents;
     expect(data.order.subtotalCents).toBe(expectedSubtotal);
     expect(data.order.totalCents).toBe(expectedSubtotal);
     expect(data.order.paymentStatus).toBe('PENDING');
@@ -994,7 +994,7 @@ describe('Lumina Velas E-Commerce, Personalización & PayPhone Cajita de Pagos (
       items: [
         {
           slug: 'vela-bautizo-osito-celeste',
-          quantity: 1,
+          quantity: 5,
           candleAroma: 'Eucalipto & Limón',
           candleColor: 'Azul Marino Perlado',
           customLabelRequested: true,
@@ -1011,7 +1011,7 @@ describe('Lumina Velas E-Commerce, Personalización & PayPhone Cajita de Pagos (
       items: [
         {
           slug: 'vela-bautizo-osito-celeste',
-          quantity: 1,
+          quantity: 5,
           candleAroma: 'Otro',
           candleColor: 'Azul Marino Perlado',
           customLabelRequested: false,
@@ -1024,7 +1024,7 @@ describe('Lumina Velas E-Commerce, Personalización & PayPhone Cajita de Pagos (
       items: [
         {
           slug: 'vela-bautizo-osito-celeste',
-          quantity: 1,
+          quantity: 5,
           candleAroma: 'Lavanda',
           candleColor: 'A',
           customLabelRequested: false,
@@ -1032,5 +1032,142 @@ describe('Lumina Velas E-Commerce, Personalización & PayPhone Cajita de Pagos (
       ],
     });
     expect(shortColorResp.status).toBe(400);
+  });
+
+  it('19. Pedido mínimo de 5 velas y propagación inmediata de cambio de precio Admin a catálogo, cotización, pedido y PayPhone box-config', async () => {
+    // Quote works for < 5 candles so customer sees live preview while assembling cart
+    const underQuoteResp = await originalFetch(`${baseUrl}/api/orders/quote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        items: [
+          {
+            slug: 'vela-frasco-osito-flores',
+            quantity: 3,
+            candleAroma: 'Vainilla & Canela',
+            candleColor: 'Original de la Foto',
+            customLabelRequested: false,
+          },
+        ],
+        deliveryMode: 'retiro',
+      }),
+    });
+    expect(underQuoteResp.status).toBe(200);
+    const underQuote = await underQuoteResp.json();
+    expect(underQuote.totalQuantity).toBe(3);
+    expect(underQuote.minOrderQuantity).toBe(5);
+    expect(underQuote.meetsMinimumQuantity).toBe(false);
+
+    // Order creation rejects < 5 candles with 400
+    const { resp: underOrderResp, data: underOrderData } = await createTestOrder({
+      items: [
+        {
+          slug: 'vela-frasco-osito-flores',
+          quantity: 3,
+          candleAroma: 'Vainilla & Canela',
+          candleColor: 'Original de la Foto',
+          customLabelRequested: false,
+        },
+      ],
+    });
+    expect(underOrderResp.status).toBe(400);
+    expect(String(underOrderData.error || '').toLowerCase()).toContain('pedido mínimo');
+
+    // Verify admin price edit propagates with no-store catalog header to quote, order, and PayPhone box-config
+    const productsResp = await originalFetch(`${baseUrl}/api/admin/products`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    expect(productsResp.status).toBe(200);
+    const productsData = await productsResp.json();
+    const targetProduct = productsData.products.find(
+      (p: any) => p.slug === 'vela-frasco-osito-flores'
+    );
+    expect(targetProduct).toBeTruthy();
+    const originalPriceCents = Number(targetProduct.priceCents);
+
+    try {
+      const patchResp = await originalFetch(
+        `${baseUrl}/api/admin/products/${targetProduct.id}`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify({ priceCents: 100 }),
+        }
+      );
+      expect(patchResp.status).toBe(200);
+
+      const catResp = await originalFetch(`${baseUrl}/api/catalog`);
+      expect(catResp.status).toBe(200);
+      expect(catResp.headers.get('cache-control')).toContain('no-store');
+      const catJson = await catResp.json();
+      const updatedInCatalog = catJson.products.find(
+        (p: any) => p.slug === 'vela-frasco-osito-flores'
+      );
+      expect(Number(updatedInCatalog.priceCents)).toBe(100);
+
+      const quoteResp = await originalFetch(`${baseUrl}/api/orders/quote`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: [
+            {
+              slug: 'vela-frasco-osito-flores',
+              quantity: 5,
+              candleAroma: 'Vainilla & Canela',
+              candleColor: 'Original de la Foto',
+              customLabelRequested: false,
+            },
+          ],
+          deliveryMode: 'retiro',
+        }),
+      });
+      expect(quoteResp.status).toBe(200);
+      const quoteJson = await quoteResp.json();
+      expect(quoteJson.subtotalCents).toBe(500);
+      expect(quoteJson.totalQuantity).toBe(5);
+      expect(quoteJson.meetsMinimumQuantity).toBe(true);
+
+      const { resp: newOrderResp, data: newOrder } = await createTestOrder({
+        items: [
+          {
+            slug: 'vela-frasco-osito-flores',
+            quantity: 5,
+            candleAroma: 'Vainilla & Canela',
+            candleColor: 'Original de la Foto',
+            customLabelRequested: false,
+          },
+        ],
+      });
+      expect(newOrderResp.status).toBe(201);
+      expect(newOrder.order.totalCents).toBe(500);
+
+      const boxResp = await originalFetch(
+        `${baseUrl}/api/payments/payphone/box-config`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            orderNumber: newOrder.order.orderNumber,
+            idempotencyKey: `idem_price_sync_${newOrder.order.orderNumber}`,
+            documentId: '1723456789',
+          }),
+        }
+      );
+      expect(boxResp.status).toBe(200);
+      const boxJson = await boxResp.json();
+      expect(boxJson.amount).toBe(500);
+    } finally {
+      await originalFetch(`${baseUrl}/api/admin/products/${targetProduct.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ priceCents: originalPriceCents }),
+      });
+    }
   });
 });

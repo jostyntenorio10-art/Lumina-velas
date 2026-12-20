@@ -1668,6 +1668,141 @@ async function confirmPayphoneTransaction(params) {
 // src/services/orderService.ts
 import crypto3 from "node:crypto";
 import { and as and3, desc as desc3, eq as eq4, inArray } from "drizzle-orm";
+
+// src/data/menu.ts
+var MIN_ORDER_QUANTITY = 5;
+var MAX_ITEM_QUANTITY = 200;
+var OSITOS_RECUERDOS_PRODUCTS = [
+  {
+    id: "vela-frasco-osito-flores",
+    category: "ositos-recuerdos",
+    kicker: "Frasco Tapa Dorada \xB7 180 g",
+    name: "Vela Osito en Frasco con Flores Secas",
+    description: "Vela artesanal de cera de soya con tierno osito decorativo, coraz\xF3n en relieve y flores naturales preservadas en frasco herm\xE9tico.",
+    price: 8.5,
+    image: "/assets/aistudio/1797119709888_7415b594.jpg",
+    imageAlt: "Dos frascos de vidrio con tapa dorada y velas de osito en tonos durazno y menta con flores preservadas",
+    requiresCandleCustomization: true
+  },
+  {
+    id: "vela-vaso-prosperidad-osito",
+    category: "ositos-recuerdos",
+    kicker: "Vaso Cristal Marmolado \xB7 220 g",
+    name: "Vela Vaso Osito & Frase Personalizada",
+    description: "Vela en vaso de vidrio curvo con base marmolada, osito arom\xE1tico, flores azules preservadas y vinil con la palabra o nombre que elijas.",
+    price: 11,
+    image: "/assets/aistudio/1797119691045_a678692f.jpg",
+    imageAlt: "Vela en vaso curvo con efecto marmolado, osito de cera, flores azules y frase Prosperidad en vinil",
+    requiresCandleCustomization: true
+  },
+  {
+    id: "vela-recuerdo-corcho-evento",
+    category: "ositos-recuerdos",
+    kicker: "Edici\xF3n Eventos & Bodas \xB7 160 g",
+    name: "Vela Recuerdo en Frasco Corcho",
+    description: "Frasco con tap\xF3n de corcho, lazo de sat\xEDn, figuras arom\xE1ticas en capas, nombre en vinil y tarjeta impresa personalizada para tu evento.",
+    price: 9.5,
+    image: "/assets/aistudio/1797119981074_b962733d.jpg",
+    imageAlt: "Vela recuerdo en frasco con corcho, cinta roja, nombre en vinil y tarjeta conmemorativa floral",
+    requiresCandleCustomization: true
+  },
+  {
+    id: "vela-cubo-burbuja-regalo",
+    category: "ositos-recuerdos",
+    kicker: "Cubo Escultural & Caja Kraft \xB7 150 g",
+    name: "Vela Cubo Burbuja en Caja de Regalo",
+    description: "Vela geom\xE9trica estilo burbuja elaborada con cera vegetal de quemado limpio, presentada en caja kraft con visor transparente y sello.",
+    price: 6.5,
+    image: "/assets/aistudio/1797119968038_1b23815f.jpg",
+    imageAlt: "Vela cubo burbuja tono amarillo pastel dentro de caja kraft con ventana transparente y etiqueta superior",
+    requiresCandleCustomization: true
+  },
+  {
+    id: "vela-bautizo-osito-celeste",
+    category: "ositos-recuerdos",
+    kicker: "Recuerdo Bautizo & Baby Shower \xB7 170 g",
+    name: "Vela Recuerdo Bautizo Osito Celeste",
+    description: "Frasco con tap\xF3n de corcho, lazo dorado de sat\xEDn, osito en cera vegetal, nombre en vinil personalizado y tarjeta conmemorativa de evento.",
+    price: 10,
+    image: "/assets/aistudio/1797254688918_2f096877.jpg",
+    imageAlt: "Vela recuerdo de bautizo en frasco con corcho, cinta dorada, osito celeste, nombre Milan en vinil y tarjeta colgante",
+    requiresCandleCustomization: true
+  }
+];
+var POSTRES_ESCULTURAS_PRODUCTS = [
+  {
+    id: "vela-cupcake-caramelo",
+    category: "postres-esculturas",
+    kicker: "Reposter\xEDa Arom\xE1tica \xB7 190 g",
+    name: "Vela Cupcake Caramelo & Frambuesa",
+    description: "Cupcake escult\xF3rico con base acanalada de cacao, crema batida en cera, ba\xF1o de caramelo dorado y frambuesas artesanales.",
+    price: 7.5,
+    image: "/assets/aistudio/1797119749282_d2b29752.jpg",
+    imageAlt: "Vela en forma de cupcake con base chocolate, crema blanca, caramelo y frambuesas en cera",
+    requiresCandleCustomization: true
+  },
+  {
+    id: "vela-parfait-crema",
+    category: "postres-esculturas",
+    kicker: "Vaso Estriado \xB7 240 g",
+    name: "Vela Parfait Crema & Chocolate",
+    description: "Vaso de cristal acanalado relleno con capas de crema batida arom\xE1tica, salsa de caramelo y chocolate en cera, barquillo y frutos.",
+    price: 10.5,
+    image: "/assets/aistudio/1797119774013_bfa07c15.jpg",
+    imageAlt: "Vela parfait en vaso estriado con crema batida, chocolate, caramelo y frambuesas",
+    requiresCandleCustomization: true
+  },
+  {
+    id: "vela-copa-berry-crumble",
+    category: "postres-esculturas",
+    kicker: "Copa Gourmet \xB7 260 g",
+    name: "Vela Copa Berry Crumble & Vainilla",
+    description: "Copa elegante con textura tipo crumble de galleta, capas cremosas de cera vegetal y topping de ar\xE1ndanos y frambuesas.",
+    price: 12,
+    image: "/assets/aistudio/1797119812852_ba57cd3f.jpg",
+    imageAlt: "Vela artesanal en copa de vidrio simulando parfait de crumble de galleta con crema y frutos rojos",
+    requiresCandleCustomization: true
+  },
+  {
+    id: "vela-cerveza-espumosa",
+    category: "postres-esculturas",
+    kicker: "Cera Gel & Espuma \xB7 250 g",
+    name: "Vela Cerveza Artesanal Espumosa",
+    description: "Vaso cervecero con cera gel transl\xFAcida dorada de burbujas encapsuladas y corona de espuma blanca perfumada. Regalo original.",
+    price: 9,
+    image: "/assets/aistudio/1797119790230_c6bcb8ca.jpg",
+    imageAlt: "Vela decorativa en vaso cervecero con cera gel dorada con burbujas y espuma blanca encendida",
+    requiresCandleCustomization: true
+  },
+  {
+    id: "vela-minitorta-drip",
+    category: "postres-esculturas",
+    kicker: "Mini Torta Esculpida \xB7 230 g",
+    name: "Vela Mini Torta Drip Glaseada",
+    description: "Mini pastel decorativo con efecto drip glaseado en cera, ar\xE1ndanos oscuros y frambuesas en relieve. Ideal para celebrar y regalar.",
+    price: 11.5,
+    image: "/assets/aistudio/1797119856909_538e82f2.jpg",
+    imageAlt: "Vela mini torta rosa pastel con glaseado blanco drip, frambuesas y ar\xE1ndanos sobre plato cer\xE1mico",
+    requiresCandleCustomization: true
+  },
+  {
+    id: "vela-pastelito-toppings",
+    category: "postres-esculturas",
+    kicker: "Con Caja Visor Blanca \xB7 200 g",
+    name: "Vela Pastelito Crema & Toppings",
+    description: "Pastelito pastel coronado con crema batida en cera y figuritas dulces de colores. Lista para regalar en elegante caja con visor.",
+    price: 9.5,
+    image: "/assets/aistudio/1797119922244_aea9270e.jpg",
+    imageAlt: "Vela pastelito rosa con crema batida y toppings coloridos junto a cajas blancas con visor transparente",
+    requiresCandleCustomization: true
+  }
+];
+var ALL_PRODUCTS = [
+  ...OSITOS_RECUERDOS_PRODUCTS,
+  ...POSTRES_ESCULTURAS_PRODUCTS
+];
+
+// src/services/orderService.ts
 var VALID_LABEL_STYLES = /* @__PURE__ */ new Set([
   "Vinil en el envase",
   "Tarjeta colgante",
@@ -1709,9 +1844,9 @@ async function calculateOrderQuote(params) {
       );
     }
     const qty = Number(item.quantity);
-    if (!Number.isInteger(qty) || qty < 1 || qty > 50) {
+    if (!Number.isInteger(qty) || qty < 1 || qty > MAX_ITEM_QUANTITY) {
       throw new Error(
-        `VALIDATION:Cantidad inv\xE1lida para "${prod.name}" (debe ser entre 1 y 50).`
+        `VALIDATION:Cantidad inv\xE1lida para "${prod.name}" (debe ser entre 1 y ${MAX_ITEM_QUANTITY}).`
       );
     }
     let candleAroma = null;
@@ -1796,8 +1931,12 @@ async function calculateOrderQuote(params) {
     const freeAt = sector.freeThresholdCents;
     deliveryFeeCents = freeAt !== null && subtotalCents >= freeAt ? 0 : sector.feeCents;
   }
+  const totalQuantity = resolvedItems.reduce((sum, i) => sum + i.quantity, 0);
   return {
     items: resolvedItems,
+    totalQuantity,
+    minOrderQuantity: MIN_ORDER_QUANTITY,
+    meetsMinimumQuantity: totalQuantity >= MIN_ORDER_QUANTITY,
     subtotalCents,
     deliveryFeeCents,
     totalCents: subtotalCents + deliveryFeeCents,
@@ -1833,6 +1972,11 @@ async function createPendingOrder(input) {
     deliveryMode: input.deliveryMode,
     deliverySector: sectorToUse
   });
+  if (quote.totalQuantity < MIN_ORDER_QUANTITY) {
+    throw new Error(
+      `VALIDATION:El pedido m\xEDnimo es de ${MIN_ORDER_QUANTITY} velas en total (puedes combinar modelos, aromas y colores). Actualmente tienes ${quote.totalQuantity}.`
+    );
+  }
   const orderNumber = generateOrderNumber();
   const created = await db.transaction(async (tx) => {
     const [customerRow] = await tx.insert(customers).values({
@@ -2256,6 +2400,7 @@ publicRoutes.get("/catalog", async (_req, res) => {
       ...p,
       requiresCandleCustomization: p.requiresCandleCustomization ?? true
     }));
+    res.setHeader("Cache-Control", "no-store");
     res.json({
       categories: cats,
       products: prods,

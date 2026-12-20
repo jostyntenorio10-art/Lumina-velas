@@ -150,6 +150,7 @@ publicRoutes.get('/catalog', async (_req, res) => {
             .requiresCandleCustomization ?? true,
       }));
 
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       categories: cats,
       products: prods,

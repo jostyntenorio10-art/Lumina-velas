@@ -13,6 +13,7 @@ import {
   products,
 } from '../db/schema.ts';
 import { ensureSeeded, hasCandleSchemaColumns } from '../db/seed.ts';
+import { MAX_ITEM_QUANTITY, MIN_ORDER_QUANTITY } from '../data/menu.ts';
 import { dispatchOrderNotifications } from './notificationService.ts';
 
 export interface OrderItemInput {
@@ -105,9 +106,9 @@ export async function calculateOrderQuote(params: {
     }
 
     const qty = Number(item.quantity);
-    if (!Number.isInteger(qty) || qty < 1 || qty > 50) {
+    if (!Number.isInteger(qty) || qty < 1 || qty > MAX_ITEM_QUANTITY) {
       throw new Error(
-        `VALIDATION:Cantidad inválida para "${prod.name}" (debe ser entre 1 y 50).`
+        `VALIDATION:Cantidad inválida para "${prod.name}" (debe ser entre 1 y ${MAX_ITEM_QUANTITY}).`
       );
     }
 
@@ -214,8 +215,13 @@ export async function calculateOrderQuote(params: {
       freeAt !== null && subtotalCents >= freeAt ? 0 : sector.feeCents;
   }
 
+  const totalQuantity = resolvedItems.reduce((sum, i) => sum + i.quantity, 0);
+
   return {
     items: resolvedItems,
+    totalQuantity,
+    minOrderQuantity: MIN_ORDER_QUANTITY,
+    meetsMinimumQuantity: totalQuantity >= MIN_ORDER_QUANTITY,
     subtotalCents,
     deliveryFeeCents,
     totalCents: subtotalCents + deliveryFeeCents,
@@ -259,6 +265,12 @@ export async function createPendingOrder(input: CreateOrderInput) {
     deliveryMode: input.deliveryMode,
     deliverySector: sectorToUse,
   });
+
+  if (quote.totalQuantity < MIN_ORDER_QUANTITY) {
+    throw new Error(
+      `VALIDATION:El pedido mínimo es de ${MIN_ORDER_QUANTITY} velas en total (puedes combinar modelos, aromas y colores). Actualmente tienes ${quote.totalQuantity}.`
+    );
+  }
 
   const orderNumber = generateOrderNumber();
 

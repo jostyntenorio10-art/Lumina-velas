@@ -161,6 +161,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   // Bank reconciliation input per payment id
   const [reconRefs, setReconRefs] = useState<Record<number, string>>({});
+  // Editable price input strings per product id (avoids .toFixed(2) fighting mobile typing)
+  const [priceDrafts, setPriceDrafts] = useState<Record<number, string>>({});
 
   const loadAuthStatus = useCallback(async () => {
     setAuthStatusLoading(true);
@@ -283,7 +285,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         setActionErr(data.error || `Error cargando productos (HTTP ${resp.status}).`);
         return;
       }
-      setProducts(data.products ?? []);
+      const loaded: AdminProductRow[] = data.products ?? [];
+      setProducts(loaded);
+      const nextDrafts: Record<number, string> = {};
+      for (const p of loaded) {
+        nextDrafts[p.id] = (p.priceCents / 100).toFixed(2);
+      }
+      setPriceDrafts(nextDrafts);
     } catch {
       setActionErr('No se pudo conectar con el servidor para cargar productos.');
     } finally {
@@ -468,12 +476,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const handleSaveProduct = async (prod: AdminProductRow) => {
     setActionErr(null);
     setActionMsg(null);
+    const rawDraft = priceDrafts[prod.id] ?? (prod.priceCents / 100).toFixed(2);
+    const parsedPrice = Number(rawDraft.trim().replace(',', '.'));
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0.25) {
+      setActionErr('Ingresa un precio válido mayor o igual a $0.25.');
+      return;
+    }
+    const priceCents = Math.round(parsedPrice * 100);
     const resp = await adminFetch(`/api/admin/products/${prod.id}`, {
       method: 'PATCH',
       body: JSON.stringify({
         name: prod.name,
         description: prod.description,
-        priceCents: prod.priceCents,
+        priceCents,
         isAvailable: prod.isAvailable,
       }),
     });
@@ -482,7 +497,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setActionErr(data.error || 'Error actualizando producto.');
       return;
     }
-    setActionMsg(`Producto "${prod.name}" actualizado.`);
+    setActionMsg(
+      `Producto "${prod.name}" actualizado a $${(priceCents / 100).toFixed(2)}. Los nuevos pedidos usarán este precio.`
+    );
     onCatalogUpdated();
     loadProducts();
   };
@@ -1067,22 +1084,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               Precio (USD)
                             </label>
                             <input
-                              type="number"
-                              step="0.05"
-                              min="0.25"
-                              value={(prod.priceCents / 100).toFixed(2)}
+                              type="text"
+                              inputMode="decimal"
+                              value={
+                                priceDrafts[prod.id] ??
+                                (prod.priceCents / 100).toFixed(2)
+                              }
                               onChange={(e) => {
-                                const cents = Math.round(
-                                  Number(e.target.value) * 100
-                                );
-                                if (!Number.isNaN(cents)) {
-                                  setProducts((prev) =>
-                                    prev.map((p) =>
-                                      p.id === prod.id
-                                        ? { ...p, priceCents: cents }
-                                        : p
-                                    )
-                                  );
+                                const val = e.target.value;
+                                if (/^\d*[.,]?\d{0,2}$/.test(val)) {
+                                  setPriceDrafts((prev) => ({
+                                    ...prev,
+                                    [prod.id]: val,
+                                  }));
                                 }
                               }}
                               className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-[13.5px] font-mono-tabular"

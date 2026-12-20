@@ -3,6 +3,7 @@ import { Flame, SlidersHorizontal, Tag } from 'lucide-react';
 import {
   CANDLE_AROMAS,
   CANDLE_COLORS,
+  MIN_ORDER_QUANTITY,
   WHATSAPP_BUSINESS_DISPLAY,
 } from '../data/menu';
 import {
@@ -544,14 +545,20 @@ export const MenuSections: React.FC<MenuSectionsProps> = ({
               Velas de Ositos, Frascos y Recuerdos
             </h2>
           </div>
-          <p className="max-w-[460px] text-[15px] leading-relaxed text-stone-600">
-            Frascos aromáticos con flores preservadas, ositos en cera de soya y
-            cubos burbuja. En cada modelo eliges el{' '}
-            <strong className="font-semibold text-stone-950">
-              aroma, color y etiqueta personalizada
-            </strong>{' '}
-            si deseas dedicatoria.
-          </p>
+          <div className="max-w-[460px] space-y-2">
+            <p className="text-[15px] leading-relaxed text-stone-600">
+              Frascos aromáticos con flores preservadas, ositos en cera de soya y
+              cubos burbuja. En cada modelo eliges el{' '}
+              <strong className="font-semibold text-stone-950">
+                aroma, color y etiqueta personalizada
+              </strong>{' '}
+              si deseas dedicatoria.
+            </p>
+            <p className="text-[13px] font-semibold text-[#8c5f2b]">
+              Pedido mínimo: {MIN_ORDER_QUANTITY} velas en total (puedes combinar
+              diseños, aromas y colores).
+            </p>
+          </div>
         </div>
 
         <div className="mt-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7 lg:gap-8">
@@ -576,14 +583,20 @@ export const MenuSections: React.FC<MenuSectionsProps> = ({
                 Postres y Esculturas Aromáticas
               </h2>
             </div>
-            <p className="max-w-[460px] text-[15px] leading-relaxed text-stone-700">
-              Cupcakes, parfaits en copa, mini tortas drip y vasos cerveceros
-              esculpidos en cera vegetal con mechas de algodón y{' '}
-              <strong className="font-semibold text-stone-950">
-                fragancia, tono y etiqueta a tu elección
-              </strong>
-              .
-            </p>
+            <div className="max-w-[460px] space-y-2">
+              <p className="text-[15px] leading-relaxed text-stone-700">
+                Cupcakes, parfaits en copa, mini tortas drip y vasos cerveceros
+                esculpidos en cera vegetal con mechas de algodón y{' '}
+                <strong className="font-semibold text-stone-950">
+                  fragancia, tono y etiqueta a tu elección
+                </strong>
+                .
+              </p>
+              <p className="text-[13px] font-semibold text-[#8c5f2b]">
+                Pedido mínimo: {MIN_ORDER_QUANTITY} velas en total (puedes combinar
+                diseños, aromas y colores).
+              </p>
+            </div>
           </div>
 
           <div className="mt-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7 lg:gap-8">

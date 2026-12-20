@@ -105,7 +105,7 @@ export default function App() {
 
   const loadCatalog = useCallback(async () => {
     try {
-      const resp = await fetch('/api/catalog');
+      const resp = await fetch('/api/catalog', { cache: 'no-store' });
       if (!resp.ok) return;
       const data = (await resp.json()) as CatalogResponse;
       const catById = new Map<number, ProductCategory>(
@@ -126,6 +126,20 @@ export default function App() {
         requiresCandleCustomization: p.requiresCandleCustomization ?? true,
         isAvailable: p.isAvailable,
       }));
+
+      const priceBySlug = new Map(mapped.map((p) => [p.id, p.price]));
+      setCart((prev) => {
+        let changed = false;
+        const next = prev.map((item) => {
+          const latestPrice = priceBySlug.get(item.productId);
+          if (latestPrice !== undefined && latestPrice !== item.unitPrice) {
+            changed = true;
+            return { ...item, unitPrice: latestPrice };
+          }
+          return item;
+        });
+        return changed ? next : prev;
+      });
 
       const ositos = mapped.filter((p) => p.category === 'ositos-recuerdos');
       const postres = mapped.filter((p) => p.category === 'postres-esculturas');

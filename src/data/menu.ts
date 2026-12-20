@@ -8,6 +8,8 @@ import {
 
 export const WHATSAPP_BUSINESS_PHONE = '593989953401';
 export const WHATSAPP_BUSINESS_DISPLAY = '+593 98 995 3401';
+export const MIN_ORDER_QUANTITY = 5;
+export const MAX_ITEM_QUANTITY = 200;
 
 export const CANDLE_AROMAS: {
   value: CandleAroma;
