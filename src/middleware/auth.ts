@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import { eq } from 'drizzle-orm';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import { getAdminAuth } from '../lib/firebase-admin.ts';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { db } from '../db/index.ts';
 import { admins, commercialSettings, users } from '../db/schema.ts';
@@ -166,6 +166,7 @@ export const requireAdmin = async (
 
   // 2. Otherwise verify Firebase ID Token and validate admin role in PostgreSQL
   try {
+    const adminAuth = await getAdminAuth();
     const decoded = await adminAuth.verifyIdToken(token);
     const email = (decoded.email ?? '').toLowerCase();
     if (!email) {

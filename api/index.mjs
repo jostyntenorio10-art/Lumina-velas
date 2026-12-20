@@ -4,10 +4,7 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
-// server.ts
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import dotenv from "dotenv";
+// src/app.ts
 import express from "express";
 
 // src/routes/publicRoutes.ts
@@ -2443,10 +2440,6 @@ import { and as and4, asc as asc2, desc as desc4, eq as eq7, gte, ilike, inArray
 import crypto4 from "node:crypto";
 import { eq as eq6 } from "drizzle-orm";
 
-// src/lib/firebase-admin.ts
-import { initializeApp, getApps, getApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
-
 // firebase-applet-config.json
 var firebase_applet_config_default = {
   projectId: "peaceful-timer-mc43l",
@@ -2462,10 +2455,19 @@ var firebase_applet_config_default = {
 };
 
 // src/lib/firebase-admin.ts
-var adminApp = getApps().length ? getApp() : initializeApp({
-  projectId: firebase_applet_config_default.projectId
-});
-var adminAuth = getAuth(adminApp);
+var cachedAuth = null;
+async function getAdminAuth() {
+  if (cachedAuth) return cachedAuth;
+  const [{ initializeApp, getApps, getApp }, { getAuth }] = await Promise.all([
+    import("firebase-admin/app"),
+    import("firebase-admin/auth")
+  ]);
+  const adminApp = getApps().length ? getApp() : initializeApp({
+    projectId: firebase_applet_config_default.projectId
+  });
+  cachedAuth = getAuth(adminApp);
+  return cachedAuth;
+}
 
 // src/middleware/auth.ts
 function deriveFallbackSigningSecret(adminPasswordHash) {
@@ -2571,6 +2573,7 @@ var requireAdmin = async (req, res, next) => {
     console.error("Local admin session check failed:", err);
   }
   try {
+    const adminAuth = await getAdminAuth();
     const decoded = await adminAuth.verifyIdToken(token);
     const email = (decoded.email ?? "").toLowerCase();
     if (!email) {
@@ -3243,14 +3246,11 @@ adminRoutes.put("/delivery/:id", requireAdmin, async (req, res) => {
   }
 });
 
-// server.ts
-dotenv.config();
-var __filename = fileURLToPath(import.meta.url);
-var __dirname = path.dirname(__filename);
+// src/app.ts
 function createApp() {
-  const app2 = express();
-  app2.set("trust proxy", 1);
-  app2.use(
+  const app = express();
+  app.set("trust proxy", 1);
+  app.use(
     express.json({
       limit: "1mb",
       verify: (req, _res, buf) => {
@@ -3258,69 +3258,34 @@ function createApp() {
       }
     })
   );
-  app2.get("/api/health", (_req, res) => {
+  app.get("/api/health", (_req, res) => {
     res.json({ ok: true, service: "lumina-velas-ecommerce" });
   });
-  app2.use("/api", publicRoutes);
-  app2.use("/api/admin", adminRoutes);
-  app2.use("/api", (_req, res) => {
+  app.use("/api", publicRoutes);
+  app.use("/api/admin", adminRoutes);
+  app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Ruta de API no encontrada." });
   });
-  return app2;
-}
-async function startServer() {
-  const app2 = createApp();
-  const isProd = process.env["NODE_ENV"] === "production";
-  const port = Number(process.env["PORT"] || 3e3);
-  if (!isProd) {
-    let viteMiddleware = null;
-    const viteReady = import("vite").then(
-      ({ createServer: createViteServer }) => createViteServer({
-        server: { middlewareMode: true },
-        appType: "spa"
-      })
-    ).then((vite) => {
-      viteMiddleware = vite.middlewares;
-      return vite;
-    });
-    viteReady.catch((err) => {
-      console.error("Failed to initialize Vite dev middleware:", err);
-    });
-    app2.use(async (req, res, next) => {
-      if (req.path.startsWith("/api")) {
-        return next();
-      }
-      try {
-        if (!viteMiddleware) {
-          await viteReady;
-        }
-        viteMiddleware(req, res, next);
-      } catch (err) {
-        next(err);
-      }
-    });
-  } else {
-    const distDir = path.resolve(__dirname, "dist");
-    app2.use(express.static(distDir));
-    app2.get("*", (_req, res) => {
-      res.sendFile(path.join(distDir, "index.html"));
-    });
-  }
-  app2.listen(port, "0.0.0.0", () => {
-    console.log(`Lumina Velas server listening on http://0.0.0.0:${port}`);
-  });
-}
-var isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
-if (isDirectRun) {
-  startServer().catch((err) => {
-    console.error("Failed to start server:", err);
-    process.exit(1);
-  });
+  return app;
 }
 
 // vercel-handler.ts
-var app = createApp();
-var vercel_handler_default = app;
+var cachedApp = null;
+function handler(req, res) {
+  try {
+    if (!cachedApp) {
+      cachedApp = createApp();
+    }
+    return cachedApp(req, res);
+  } catch (err) {
+    console.error("Vercel handler fatal error:", err);
+    if (!res.headersSent) {
+      res.status(500).json({
+        error: "Error interno al inicializar el servidor API."
+      });
+    }
+  }
+}
 export {
-  vercel_handler_default as default
+  handler as default
 };

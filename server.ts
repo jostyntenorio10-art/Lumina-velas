@@ -2,41 +2,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express from 'express';
-import { publicRoutes } from './src/routes/publicRoutes.ts';
-import { adminRoutes } from './src/routes/adminRoutes.ts';
+import { createApp } from './src/app.ts';
 
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export function createApp() {
-  const app = express();
-  app.set('trust proxy', 1);
-
-  // Capture rawBody for HMAC webhook signature verification
-  app.use(
-    express.json({
-      limit: '1mb',
-      verify: (req, _res, buf) => {
-        (req as unknown as { rawBody?: string }).rawBody = buf.toString('utf8');
-      },
-    })
-  );
-
-  // Healthcheck
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'lumina-velas-ecommerce' });
-  });
-
-  app.use('/api', publicRoutes);
-  app.use('/api/admin', adminRoutes);
-  app.use('/api', (_req, res) => {
-    res.status(404).json({ error: 'Ruta de API no encontrada.' });
-  });
-
-  return app;
-}
+export { createApp };
 
 async function startServer() {
   const app = createApp();

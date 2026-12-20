@@ -1,11 +1,22 @@
-import { initializeApp, getApps, getApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import type { Auth } from 'firebase-admin/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const adminApp = getApps().length
-  ? getApp()
-  : initializeApp({
-      projectId: firebaseConfig.projectId,
-    });
+let cachedAuth: Auth | null = null;
 
-export const adminAuth = getAuth(adminApp);
+export async function getAdminAuth(): Promise<Auth> {
+  if (cachedAuth) return cachedAuth;
+
+  const [{ initializeApp, getApps, getApp }, { getAuth }] = await Promise.all([
+    import('firebase-admin/app'),
+    import('firebase-admin/auth'),
+  ]);
+
+  const adminApp = getApps().length
+    ? getApp()
+    : initializeApp({
+        projectId: firebaseConfig.projectId,
+      });
+
+  cachedAuth = getAuth(adminApp);
+  return cachedAuth;
+}
