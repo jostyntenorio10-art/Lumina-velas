@@ -1,31 +1,22 @@
 import { Router } from 'express';
-import { asc, eq, or } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   bankAccounts,
   categories,
   commercialSettings,
   deliverySettings,
-  orders,
-  payments,
   products,
 } from '../db/schema.ts';
 import { ensureSeeded, hasCandleSchemaColumns } from '../db/seed.ts';
 import {
-  applyAuthoritativePaymentTransition,
-  createKushkiCashInOrder,
-  createKushkiTransferInOrder,
-  createKushkiWebcheckoutSession,
-  getKushkiTransferBanks,
   getPublicPaymentConfig,
-  mapKushkiStatusToInternal,
   registerCashOnDelivery,
   registerPendingDirectTransfer,
-  syncOrderWithKushkiCheckout,
-  verifyKushkiWebhookSignature,
-} from '../services/kushkiService.ts';
+} from '../services/paymentService.ts';
 import {
   confirmPayphoneTransaction,
+  createPayphoneBoxSession,
   createPayphoneSession,
 } from '../services/payphoneService.ts';
 import {
@@ -37,6 +28,39 @@ import {
 } from '../services/orderService.ts';
 
 export const publicRoutes = Router();
+
+function resolveAppUrl(req: {
+  protocol: string;
+  get: (name: string) => string | undefined;
+}): string {
+  const isInternalPreview = (url: string) =>
+    /^https?:\/\/ais-(dev|pre)-/i.test(url);
+
+  const configured = process.env['APP_URL']?.trim();
+  if (
+    configured &&
+    /^https?:\/\//i.test(configured) &&
+    !isInternalPreview(configured)
+  ) {
+    return configured.replace(/\/+$/, '');
+  }
+  const vercelProd = process.env['VERCEL_PROJECT_PRODUCTION_URL']?.trim();
+  if (vercelProd) {
+    return `https://${vercelProd.replace(/^https?:\/\//i, '').replace(/\/+$/, '')}`;
+  }
+  const vercelUrl = process.env['VERCEL_URL']?.trim();
+  if (vercelUrl) {
+    return `https://${vercelUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '')}`;
+  }
+  const host = req.get('host')?.trim();
+  if (host) {
+    const candidate = `${req.protocol}://${host}`.replace(/\/+$/, '');
+    if (!isInternalPreview(candidate)) {
+      return candidate;
+    }
+  }
+  return 'https://luminus-velas.vercel.app';
+}
 
 function handleError(res: any, err: unknown) {
   const msg = err instanceof Error ? err.message : 'Error interno del servidor';
@@ -51,7 +75,7 @@ function handleError(res: any, err: unknown) {
   }
   if (msg.startsWith('CONFIG_MISSING:')) {
     return res.status(503).json({
-      code: 'KUSHKI_NOT_CONFIGURED',
+      code: 'PAYMENT_NOT_CONFIGURED',
       error: msg.slice('CONFIG_MISSING:'.length),
     });
   }
@@ -164,9 +188,6 @@ publicRoutes.post('/orders', async (req, res) => {
 publicRoutes.get('/orders/:orderNumber', async (req, res) => {
   try {
     const orderNumber = req.params.orderNumber;
-    if (req.query['sync'] === '1') {
-      await syncOrderWithKushkiCheckout(orderNumber);
-    }
     const receipt = await getOrderReceiptByNumber(orderNumber);
     if (!receipt) {
       res.status(404).json({ error: 'Pedido no encontrado.' });
@@ -213,100 +234,31 @@ publicRoutes.patch('/orders/:orderNumber', async (req, res) => {
   }
 });
 
-publicRoutes.post('/payments/kushki/session', async (req, res) => {
+publicRoutes.post('/payments/payphone/box-config', async (req, res) => {
   try {
     const orderNumber = String(req.body?.orderNumber ?? '').trim();
     const idempotencyKey = String(req.body?.idempotencyKey ?? '').trim();
-    if (!orderNumber || !idempotencyKey) {
-      res.status(400).json({
-        error: 'Se requiere orderNumber e idempotencyKey.',
-      });
-      return;
-    }
+    const documentId = String(req.body?.documentId ?? '').trim();
 
-    const appUrl =
-      process.env['APP_URL']?.trim() ||
-      `${req.protocol}://${req.get('host') ?? 'localhost:3000'}`;
-
-    const payment = await createKushkiWebcheckoutSession({
-      orderNumber,
-      idempotencyKey,
-      paymentMethods: Array.isArray(req.body?.paymentMethods)
-        ? req.body.paymentMethods
-        : undefined,
-      appUrl,
-    });
-
-    res.json({
-      paymentId: payment.id,
-      status: payment.status,
-      kushkiSessionId: payment.kushkiSessionId,
-      kushkiCheckoutUrl: payment.kushkiCheckoutUrl,
-    });
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-publicRoutes.post('/payments/kushki/cash-in', async (req, res) => {
-  try {
-    const orderNumber = String(req.body?.orderNumber ?? '').trim();
-    const idempotencyKey = String(req.body?.idempotencyKey ?? '').trim();
-    const identification = String(req.body?.identification ?? '').trim();
-    if (!orderNumber || !idempotencyKey || identification.length < 10) {
-      res.status(400).json({
-        error: 'Ingresa tu cédula o RUC ecuatoriano válido (10 o 13 dígitos).',
-      });
-      return;
-    }
-    const payment = await createKushkiCashInOrder({
-      orderNumber,
-      idempotencyKey,
-      identification,
-    });
-    res.json(payment);
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-publicRoutes.get('/payments/kushki/transfer-banks', async (_req, res) => {
-  try {
-    const banks = await getKushkiTransferBanks();
-    res.json({ banks });
-  } catch (err) {
-    handleError(res, err);
-  }
-});
-
-publicRoutes.post('/payments/kushki/transfer-in', async (req, res) => {
-  try {
-    const orderNumber = String(req.body?.orderNumber ?? '').trim();
-    const idempotencyKey = String(req.body?.idempotencyKey ?? '').trim();
-    const bankId = String(req.body?.bankId ?? '').trim();
-    const identification = String(req.body?.identification ?? '').trim();
-
-    if (!orderNumber || !idempotencyKey || !bankId || identification.length < 10) {
+    if (!orderNumber || !idempotencyKey || !documentId) {
       res.status(400).json({
         error:
-          'Se requiere orderNumber, idempotencyKey, banco y cédula/RUC ecuatoriano válido.',
+          'Se requiere orderNumber, idempotencyKey y cédula/RUC/pasaporte del titular.',
       });
       return;
     }
 
-    const appUrl =
-      process.env['APP_URL']?.trim() ||
-      `${req.protocol}://${req.get('host') ?? 'localhost:3000'}`;
+    const appUrl = resolveAppUrl(req);
 
-    const payment = await createKushkiTransferInOrder({
+    const config = await createPayphoneBoxSession({
       orderNumber,
       idempotencyKey,
-      bankId,
-      identification,
+      documentId,
       appUrl,
     });
 
-    res.json(payment);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(config);
   } catch (err) {
     handleError(res, err);
   }
@@ -323,9 +275,7 @@ publicRoutes.post('/payments/payphone/session', async (req, res) => {
       return;
     }
 
-    const appUrl =
-      process.env['APP_URL']?.trim() ||
-      `${req.protocol}://${req.get('host') ?? 'localhost:3000'}`;
+    const appUrl = resolveAppUrl(req);
 
     const payment = await createPayphoneSession({
       orderNumber,
@@ -336,8 +286,8 @@ publicRoutes.post('/payments/payphone/session', async (req, res) => {
     res.json({
       paymentId: payment.id,
       status: payment.status,
-      clientTransactionId: payment.kushkiSessionId,
-      checkoutUrl: payment.kushkiCheckoutUrl,
+      clientTransactionId: payment.providerSessionId,
+      checkoutUrl: payment.providerCheckoutUrl,
     });
   } catch (err) {
     handleError(res, err);
@@ -346,26 +296,31 @@ publicRoutes.post('/payments/payphone/session', async (req, res) => {
 
 publicRoutes.post('/payments/payphone/confirm', async (req, res) => {
   try {
-    const orderNumber = String(req.body?.orderNumber ?? '').trim();
+    const rawOrderNumber =
+      typeof req.body?.orderNumber === 'string'
+        ? req.body.orderNumber.trim()
+        : '';
     const id = Number(req.body?.id);
     const clientTransactionId = String(
       req.body?.clientTransactionId ?? ''
     ).trim();
 
-    if (!orderNumber || !Number.isInteger(id) || id <= 0 || !clientTransactionId) {
+    if (!Number.isInteger(id) || id <= 0 || !clientTransactionId) {
       res.status(400).json({
-        error: 'Se requiere orderNumber, id numérico de PayPhone y clientTransactionId.',
+        error: 'Se requiere id numérico de PayPhone y clientTransactionId.',
       });
       return;
     }
 
-    await confirmPayphoneTransaction({
-      orderNumber,
+    const outcome = await confirmPayphoneTransaction({
+      orderNumber: rawOrderNumber || undefined,
       id,
       clientTransactionId,
     });
 
-    const receipt = await getOrderReceiptByNumber(orderNumber);
+    const receipt = await getOrderReceiptByNumber(
+      outcome.orderNumber || rawOrderNumber
+    );
     res.json(receipt);
   } catch (err) {
     handleError(res, err);
@@ -434,108 +389,3 @@ publicRoutes.post('/payments/cash-on-delivery', async (req, res) => {
   }
 });
 
-publicRoutes.post('/webhooks/kushki', async (req, res) => {
-  try {
-    const rawBody =
-      (req as unknown as { rawBody?: string }).rawBody ??
-      JSON.stringify(req.body ?? {});
-
-    const sigCheck = verifyKushkiWebhookSignature({
-      rawBody,
-      headers: req.headers,
-    });
-
-    if (!sigCheck.valid) {
-      res.status(401).json({ error: sigCheck.reason ?? 'Firma inválida.' });
-      return;
-    }
-
-    const body = (req.body ?? {}) as Record<string, any>;
-    const sessionId =
-      body['webcheckoutId'] ??
-      body['sessionId'] ??
-      body['checkoutId'] ??
-      body['trazabilityCode'] ??
-      undefined;
-    const ticketNumber =
-      body['ticketNumber'] ?? body['transactionReference'] ?? undefined;
-    const cashPin = body['pin'] ?? undefined;
-    const orderNumber =
-      body['metadata']?.['orderNumber'] ?? body['orderNumber'] ?? undefined;
-    const rawStatus = String(
-      body['status'] ?? body['transactionStatus'] ?? body['event'] ?? ''
-    );
-    const eventId = String(
-      body['eventId'] ??
-        body['id'] ??
-        req.headers['x-kushki-id'] ??
-        `${sessionId || ticketNumber || cashPin || orderNumber}_${rawStatus}`
-    );
-
-    if (!rawStatus) {
-      res.status(400).json({ error: 'Estado de transacción ausente.' });
-      return;
-    }
-
-    // Locate payment in DB
-    const conditions = [];
-    if (sessionId) conditions.push(eq(payments.kushkiSessionId, String(sessionId)));
-    if (ticketNumber)
-      conditions.push(eq(payments.kushkiTicketNumber, String(ticketNumber)));
-    if (cashPin) conditions.push(eq(payments.cashPin, String(cashPin)));
-
-    let paymentRow =
-      conditions.length > 0
-        ? (
-            await db
-              .select()
-              .from(payments)
-              .where(or(...conditions))
-              .limit(1)
-          )[0]
-        : undefined;
-
-    if (!paymentRow && orderNumber) {
-      const [orderRow] = await db
-        .select()
-        .from(orders)
-        .where(eq(orders.orderNumber, String(orderNumber)))
-        .limit(1);
-      if (orderRow) {
-        paymentRow = (
-          await db
-            .select()
-            .from(payments)
-            .where(eq(payments.orderId, orderRow.id))
-            .limit(1)
-        )[0];
-      }
-    }
-
-    if (!paymentRow) {
-      res.status(404).json({ error: 'Transacción no asociada a ningún pedido.' });
-      return;
-    }
-
-    const mappedStatus = mapKushkiStatusToInternal(rawStatus);
-    const outcome = await applyAuthoritativePaymentTransition({
-      paymentId: paymentRow.id,
-      newStatus: mappedStatus,
-      referenceCode: String(ticketNumber || sessionId || paymentRow.id),
-      webhookEventId: eventId,
-      providerStatus: rawStatus,
-      verifiedSignature: true,
-      failureCode: body['responseCode'] ? String(body['responseCode']) : null,
-      failureReason: body['responseText'] ? String(body['responseText']) : null,
-      rawPayload: rawBody,
-      changedBy: 'kushki_webhook',
-    });
-
-    res.status(200).json({
-      received: true,
-      duplicate: outcome.duplicate,
-    });
-  } catch (err) {
-    handleError(res, err);
-  }
-});

@@ -563,7 +563,7 @@ adminRoutes.patch('/orders/:id/status', requireAdmin, async (req: AuthRequest, r
 
 /**
  * Bank statement reconciliation endpoint ONLY for direct_bank_transfer (Pichincha/Guayaquil).
- * Strictly rejects card or Kushki gateway payments (HTTP 403).
+ * Strictly rejects card or PayPhone gateway payments (HTTP 403).
  */
 adminRoutes.post(
   '/payments/:paymentId/reconcile-transfer',
@@ -595,7 +595,7 @@ adminRoutes.post(
       ) {
         res.status(403).json({
           error:
-            'No se puede aprobar manualmente un pago con tarjeta o pasarela (Kushki / PayPhone). La confirmación debe llegar verificada desde la pasarela.',
+            'No se puede aprobar manualmente un pago con tarjeta o pasarela (PayPhone). La confirmación debe llegar verificada desde la pasarela.',
         });
         return;
       }

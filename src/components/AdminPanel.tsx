@@ -14,6 +14,7 @@ import {
   DeliverySectorInfo,
   DynamicBankAccountInfo,
   OperationalStatus,
+  PaymentConfigInfo,
   StoreInfo,
 } from '../types';
 import {
@@ -24,6 +25,7 @@ import {
 
 interface AdminPanelProps {
   isOpen: boolean;
+  paymentConfig?: PaymentConfigInfo | null;
   onClose: () => void;
   onCatalogUpdated: () => void;
 }
@@ -72,7 +74,7 @@ interface AdminOrderRow {
     status: string;
     bankName: string | null;
     transferReference: string | null;
-    kushkiTicketNumber: string | null;
+    providerTicketNumber: string | null;
     cashPin: string | null;
     failureReason: string | null;
   } | null;
@@ -118,6 +120,7 @@ async function safeReadJson(resp: Response): Promise<any> {
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
   isOpen,
+  paymentConfig,
   onClose,
   onCatalogUpdated,
 }) => {
@@ -935,7 +938,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                 <p className="text-slate-600">
                                   {ord.latestPayment.provider} · Ref:{' '}
                                   <span className="font-mono-tabular font-semibold">
-                                    {ord.latestPayment.kushkiTicketNumber ||
+                                    {ord.latestPayment.providerTicketNumber ||
                                       ord.latestPayment.transferReference ||
                                       ord.latestPayment.cashPin ||
                                       'Sin ref'}
@@ -1373,6 +1376,112 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         </div>
                       ))}
                     </div>
+                  </div>
+
+                  {/* PayPhone Cajita de Pagos — Read-only setup helper (no API key UI) */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5 space-y-3 lg:col-span-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-[15px] font-bold text-slate-950">
+                          PayPhone Ecuador — Cajita de Pagos (Tarjeta Directa)
+                        </h3>
+                        <p className="text-[12.5px] text-slate-600">
+                          Registra estos datos exactos en tu aplicación WEB dentro de PayPhone Developers y agrega los Secrets{' '}
+                          <span className="font-mono-tabular font-semibold">PAYPHONE_TOKEN</span> y{' '}
+                          <span className="font-mono-tabular font-semibold">PAYPHONE_STORE_ID</span> en la configuración del servidor.
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-md px-2.5 py-1 text-[12px] font-bold ${
+                          paymentConfig?.payphoneBoxConfigured ||
+                          paymentConfig?.payphoneConfigured
+                            ? 'bg-emerald-100 text-emerald-900'
+                            : 'bg-amber-100 text-amber-900'
+                        }`}
+                      >
+                        {paymentConfig?.payphoneBoxConfigured ||
+                        paymentConfig?.payphoneConfigured
+                          ? 'Credenciales configuradas'
+                          : 'Pendiente de configurar Secrets'}
+                      </span>
+                    </div>
+
+                    {(() => {
+                      const rawOrigin =
+                        typeof window !== 'undefined' ? window.location.origin : '';
+                      const isInternalPreview =
+                        /^https?:\/\/ais-(dev|pre)-/i.test(rawOrigin);
+                      const publicOrigin = isInternalPreview
+                        ? 'https://luminus-velas.vercel.app'
+                        : rawOrigin;
+                      const callbackUrl = publicOrigin
+                        ? `${publicOrigin}/?payphone=box`
+                        : '';
+                      return (
+                        <div className="space-y-3">
+                          {isInternalPreview && (
+                            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
+                              Estás viendo una vista previa interna. Los valores de abajo usan tu dominio público real en Vercel para que los registres en PayPhone Developers.
+                            </p>
+                          )}
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[12.5px]">
+                            <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-1">
+                              <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                                Dominio Web permitido
+                              </span>
+                              <div className="flex items-center justify-between gap-2">
+                                <code className="font-mono-tabular text-[12px] text-slate-900 break-all">
+                                  {publicOrigin}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (publicOrigin) {
+                                      navigator.clipboard
+                                        ?.writeText(publicOrigin)
+                                        .then(() =>
+                                          setActionMsg('Dominio web copiado al portapapeles.')
+                                        )
+                                        .catch(() => {});
+                                    }
+                                  }}
+                                  className="shrink-0 rounded border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11.5px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                >
+                                  Copiar
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-1">
+                              <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                                URL de Respuesta (Callback)
+                              </span>
+                              <div className="flex items-center justify-between gap-2">
+                                <code className="font-mono-tabular text-[12px] text-slate-900 break-all">
+                                  {callbackUrl}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (callbackUrl) {
+                                      navigator.clipboard
+                                        ?.writeText(callbackUrl)
+                                        .then(() =>
+                                          setActionMsg('URL de respuesta copiada al portapapeles.')
+                                        )
+                                        .catch(() => {});
+                                    }
+                                  }}
+                                  className="shrink-0 rounded border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11.5px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                >
+                                  Copiar
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               )}

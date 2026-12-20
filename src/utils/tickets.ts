@@ -107,10 +107,10 @@ export function buildWhatsAppOrderSummaryFromReceipt(
 
   if (activePayment) {
     const ref =
-      activePayment.kushkiTicketNumber ||
+      activePayment.providerTicketNumber ||
       activePayment.transferReference ||
       activePayment.cashPin ||
-      activePayment.kushkiSessionId ||
+      activePayment.providerSessionId ||
       'Sin referencia';
     lines.push(
       ``,

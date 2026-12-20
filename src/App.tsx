@@ -144,37 +144,56 @@ export default function App() {
     loadCatalog();
   }, [loadCatalog]);
 
-  // Handle return from PayPhone (?orden=LUM-...) via authoritative backend checks
+  // Handle return from PayPhone Cajita de Pagos (?id=...&clientTransactionId=...) or link (?orden=LUM-...)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const orden = params.get('orden')?.trim();
-    if (!orden) return;
-
+    const orden = params.get('orden')?.trim() || '';
     const payphoneId = params.get('id')?.trim();
     const clientTxId = params.get('clientTransactionId')?.trim();
 
     if (payphoneId && clientTxId) {
+      setToastMessage('Verificando pago con PayPhone...');
       fetch('/api/payments/payphone/confirm', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          orderNumber: orden,
+          ...(orden ? { orderNumber: orden } : {}),
           id: Number(payphoneId),
           clientTransactionId: clientTxId,
         }),
       })
         .then(async (r) => {
-          if (!r.ok) return;
-          const receipt = (await r.json()) as OrderReceiptResponse;
+          const data = await r.json();
+          if (!r.ok) {
+            setToastMessage(
+              data?.error || 'No se pudo confirmar el pago de PayPhone.'
+            );
+            return;
+          }
+          const receipt = data as OrderReceiptResponse;
           setInitialReceipt(receipt);
           setIsCartOpen(true);
           setRecentOrderNumbers(
             saveRecentOrderNumber(receipt.order.orderNumber)
           );
+          setToastMessage(
+            receipt.order.isPaid
+              ? `Pago aprobado para pedido ${receipt.order.orderNumber}`
+              : `Estado actualizado: ${receipt.order.paymentStatus}`
+          );
         })
-        .catch(() => {});
+        .catch(() => {
+          setToastMessage(
+            'Error de conexión al verificar el pago con PayPhone.'
+          );
+        })
+        .finally(() => {
+          window.history.replaceState({}, '', window.location.pathname);
+        });
       return;
     }
+
+    if (!orden) return;
 
     fetch(`/api/orders/${encodeURIComponent(orden)}?sync=1`)
       .then(async (r) => {
@@ -631,6 +650,7 @@ export default function App() {
 
       <AdminPanel
         isOpen={isAdminOpen}
+        paymentConfig={paymentConfig}
         onClose={() => setIsAdminOpen(false)}
         onCatalogUpdated={loadCatalog}
       />

@@ -31,8 +31,10 @@ import {
   DynamicBankAccountInfo,
   OrderReceiptResponse,
   PaymentConfigInfo,
+  PayphoneBoxConfigResponse,
   StoreInfo,
 } from '../types';
+import { PayphonePaymentBox } from './PayphonePaymentBox';
 import {
   buildWhatsAppOrderSummaryFromReceipt,
   buildWhatsAppUrl,
@@ -114,9 +116,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     null
   );
   const [payChannel, setPayChannel] = useState<SelectedPayChannel>(
-    paymentConfig?.payphoneConfigured ? 'payphone' : 'direct_transfer'
+    paymentConfig?.payphoneBoxConfigured || paymentConfig?.payphoneConfigured
+      ? 'payphone'
+      : 'direct_transfer'
   );
   const [selectedBankCode, setSelectedBankCode] = useState<string>('pichincha');
+  const [payphoneDocumentId, setPayphoneDocumentId] = useState<string>('');
+  const [payphoneBoxConfig, setPayphoneBoxConfig] =
+    useState<PayphoneBoxConfigResponse | null>(null);
+  const [payphoneRedirectLoading, setPayphoneRedirectLoading] = useState(false);
   const [customerTransferRef, setCustomerTransferRef] = useState<string>('');
   const [receiptVoucherInput, setReceiptVoucherInput] = useState<string>('');
   const [savingVoucher, setSavingVoucher] = useState(false);
@@ -152,6 +160,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   useEffect(() => {
     if (initialReceipt) {
       setActiveReceipt(initialReceipt);
+      setPayphoneBoxConfig(null);
       setConfirmCancelOpen(false);
       setCancelReason('');
       setFormError(null);
@@ -175,6 +184,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       (step === 'receipt' || step === 'payment')
     ) {
       setActiveReceipt(null);
+      setPayphoneBoxConfig(null);
       setConfirmCancelOpen(false);
       setCancelReason('');
       setFormError(null);
@@ -186,6 +196,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     if (step === 'receipt') {
       onClearInitialReceipt();
       setActiveReceipt(null);
+      setPayphoneBoxConfig(null);
       setConfirmCancelOpen(false);
       setCancelReason('');
       setFormError(null);
@@ -400,6 +411,49 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     }
   };
 
+  const handleOpenPayphoneRedirectFallback = async () => {
+    if (!activeReceipt) return;
+    setFormError(null);
+    setPayphoneRedirectLoading(true);
+    const idempotencyKey = `${activeReceipt.order.orderNumber}_payphone_redir_${generateClientId()}`;
+    try {
+      const resp = await fetch('/api/payments/payphone/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderNumber: activeReceipt.order.orderNumber,
+          idempotencyKey,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setFormError(
+          data.error || 'No se pudo inicializar el enlace de PayPhone.'
+        );
+        return;
+      }
+      await refreshActiveOrder();
+      if (data.checkoutUrl) {
+        try {
+          const parsedUrl = new URL(String(data.checkoutUrl));
+          if (parsedUrl.protocol === 'https:') {
+            window.location.assign(parsedUrl.toString());
+            return;
+          }
+        } catch {
+          // Invalid URL returned by gateway
+        }
+        setFormError('La URL de pago devuelta por PayPhone no es válida.');
+        return;
+      }
+      setStep('receipt');
+    } catch {
+      setFormError('No se pudo conectar con el servidor de PayPhone.');
+    } finally {
+      setPayphoneRedirectLoading(false);
+    }
+  };
+
   const handleStartPayment = async () => {
     if (!activeReceipt) return;
     setFormError(null);
@@ -409,27 +463,31 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
     try {
       if (payChannel === 'payphone') {
-        const resp = await fetch('/api/payments/payphone/session', {
+        const cleanedDoc = payphoneDocumentId.replace(/[\s-]/g, '').trim();
+        if (cleanedDoc.length < 5) {
+          setFormError(
+            'Ingresa tu cédula (10 dígitos), RUC (13 dígitos) o pasaporte para abrir la Cajita de Pagos.'
+          );
+          return;
+        }
+        const resp = await fetch('/api/payments/payphone/box-config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             orderNumber: activeReceipt.order.orderNumber,
             idempotencyKey,
+            documentId: cleanedDoc,
           }),
         });
         const data = await resp.json();
         if (!resp.ok) {
           setFormError(
-            data.error || 'No se pudo inicializar el pago con PayPhone.'
+            data.error || 'No se pudo inicializar la Cajita de Pagos PayPhone.'
           );
           return;
         }
+        setPayphoneBoxConfig(data as PayphoneBoxConfigResponse);
         await refreshActiveOrder();
-        if (data.checkoutUrl) {
-          window.location.assign(data.checkoutUrl);
-          return;
-        }
-        setStep('receipt');
       } else if (payChannel === 'cash_on_delivery') {
         const resp = await fetch('/api/payments/cash-on-delivery', {
           method: 'POST',
@@ -534,6 +592,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       }
       setConfirmCancelOpen(false);
       setCancelReason('');
+      setPayphoneBoxConfig(null);
       if (restoreCartAfter && onRestoreOrderToCart) {
         setActiveReceipt(null);
         setStep('cart');
@@ -565,6 +624,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const resetDrawerToCart = () => {
     onClearInitialReceipt();
     setActiveReceipt(null);
+    setPayphoneBoxConfig(null);
     setConfirmCancelOpen(false);
     setCancelReason('');
     setFormError(null);
@@ -1238,6 +1298,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   type="button"
                   onClick={() => {
                     setFormError(null);
+                    setPayphoneBoxConfig(null);
                     setPayChannel('direct_transfer');
                   }}
                   className={`w-full flex items-start gap-3 rounded-xl border p-4 text-left transition-all cursor-pointer ${
@@ -1258,15 +1319,19 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   </div>
                 </button>
 
-                {/* Option 2: PayPhone Ecuador (Cards + PayPhone) */}
+                {/* Option 2: PayPhone Cajita de Pagos (Direct Card + PayPhone) */}
                 <button
                   type="button"
-                  disabled={!paymentConfig?.payphoneConfigured}
+                  disabled={
+                    !paymentConfig?.payphoneBoxConfigured &&
+                    !paymentConfig?.payphoneConfigured
+                  }
                   onClick={() => {
                     setFormError(null);
                     setPayChannel('payphone');
                   }}
                   className={`w-full flex items-start gap-3 rounded-xl border p-4 text-left transition-all ${
+                    !paymentConfig?.payphoneBoxConfigured &&
                     !paymentConfig?.payphoneConfigured
                       ? 'border-slate-200 bg-slate-50/70 opacity-70 cursor-not-allowed'
                       : payChannel === 'payphone'
@@ -1277,12 +1342,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <CreditCard className="h-5 w-5 text-slate-900 shrink-0 mt-0.5" />
                   <div className="flex-1">
                     <span className="text-[14.5px] font-bold text-slate-950 block">
-                      PayPhone Ecuador (Visa / Mastercard / Saldo PayPhone)
+                      Tarjeta Directa — PayPhone Cajita de Pagos (Visa / Mastercard)
                     </span>
                     <p className="mt-1 text-[12.5px] text-slate-600">
-                      {paymentConfig?.payphoneConfigured
-                        ? 'Cobro con tarjeta y verificación automática en servidor vía PayPhone Ecuador.'
-                        : 'Disponible en cuanto el comercio configure sus credenciales de PayPhone Ecuador.'}
+                      {paymentConfig?.payphoneBoxConfigured ||
+                      paymentConfig?.payphoneConfigured
+                        ? 'Paga con tarjeta de crédito/débito o saldo PayPhone directamente aquí mismo, con verificación automática en servidor.'
+                        : 'Se habilitará automáticamente al guardar PAYPHONE_TOKEN y PAYPHONE_STORE_ID en los Secrets del servidor.'}
                     </p>
                   </div>
                 </button>
@@ -1292,6 +1358,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   type="button"
                   onClick={() => {
                     setFormError(null);
+                    setPayphoneBoxConfig(null);
                     setPayChannel('cash_on_delivery');
                   }}
                   className={`w-full flex items-start gap-3 rounded-xl border p-4 text-left transition-all cursor-pointer ${
@@ -1312,6 +1379,84 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   </div>
                 </button>
               </div>
+
+              {payChannel === 'payphone' &&
+                (paymentConfig?.payphoneBoxConfigured ||
+                  paymentConfig?.payphoneConfigured) && (
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <div>
+                      <label
+                        htmlFor="payphone-doc-id"
+                        className="block text-[12.5px] font-bold text-slate-800 mb-1"
+                      >
+                        Cédula, RUC o Pasaporte del titular *
+                      </label>
+                      <input
+                        id="payphone-doc-id"
+                        type="text"
+                        maxLength={20}
+                        value={payphoneDocumentId}
+                        disabled={Boolean(payphoneBoxConfig)}
+                        onChange={(e) => {
+                          setPayphoneDocumentId(e.target.value);
+                          if (formError) setFormError(null);
+                        }}
+                        placeholder="Ej. 1723456789"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-[13.5px] font-mono-tabular focus:border-slate-950 focus:outline-none disabled:bg-slate-100 disabled:text-slate-600"
+                      />
+                      <p className="mt-1 text-[11.5px] text-slate-500">
+                        Requerido por PayPhone Ecuador para validar el pago con
+                        tarjeta.
+                      </p>
+                    </div>
+
+                    {payphoneBoxConfig ? (
+                      <div className="space-y-2.5">
+                        <PayphonePaymentBox
+                          config={payphoneBoxConfig}
+                          onFallbackRedirect={handleOpenPayphoneRedirectFallback}
+                          fallbackLoading={payphoneRedirectLoading}
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                          <button
+                            type="button"
+                            onClick={() => setPayphoneBoxConfig(null)}
+                            className="font-semibold text-slate-600 hover:text-slate-950 underline underline-offset-2 cursor-pointer"
+                          >
+                            Cambiar cédula / recargar cajita
+                          </button>
+                          <button
+                            type="button"
+                            disabled={payphoneRedirectLoading}
+                            onClick={handleOpenPayphoneRedirectFallback}
+                            className="font-semibold text-slate-700 hover:text-slate-950 underline underline-offset-2 cursor-pointer"
+                          >
+                            {payphoneRedirectLoading
+                              ? 'Abriendo PayPhone...'
+                              : 'Abrir en pantalla completa'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-slate-600">
+                        <span>
+                          Haz clic en el botón inferior para cargar la Cajita de
+                          Pagos aquí mismo.
+                        </span>
+                        <button
+                          type="button"
+                          disabled={payphoneRedirectLoading}
+                          onClick={handleOpenPayphoneRedirectFallback}
+                          className="font-semibold text-slate-800 hover:text-slate-950 underline underline-offset-2 cursor-pointer"
+                        >
+                          {payphoneRedirectLoading
+                            ? 'Abriendo...'
+                            : '¿Prefieres abrir en pantalla completa?'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
               {payChannel === 'direct_transfer' && activeBank && (
                 <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -1675,10 +1820,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       <strong className="text-slate-950">Método / Ref.:</strong>{' '}
                       {latestPayment.bankName || latestPayment.provider} ·{' '}
                       <span className="font-mono-tabular font-semibold">
-                        {latestPayment.kushkiTicketNumber ||
+                        {latestPayment.providerTicketNumber ||
                           latestPayment.transferReference ||
                           latestPayment.cashPin ||
-                          latestPayment.kushkiSessionId ||
+                          latestPayment.providerSessionId ||
                           'Pendiente'}
                       </span>
                     </p>
@@ -1881,7 +2026,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           </div>
         )}
 
-        {step === 'payment' && (
+        {step === 'payment' && !(payChannel === 'payphone' && payphoneBoxConfig) && (
           <div className="border-t border-slate-200 bg-slate-50 px-5 py-4">
             <button
               type="button"
@@ -1892,7 +2037,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>
                 {payChannel === 'payphone'
-                  ? `Pagar con PayPhone (${formatCentsUSD(activeReceipt?.order.totalCents ?? 0)})`
+                  ? `Abrir Cajita de Pagos (${formatCentsUSD(activeReceipt?.order.totalCents ?? 0)})`
                   : payChannel === 'cash_on_delivery'
                     ? 'Confirmar Pedido (Pago en Efectivo)'
                     : 'Registrar Transferencia y Emitir Ticket'}

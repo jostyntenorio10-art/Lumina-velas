@@ -1,22 +1,230 @@
 import crypto from 'node:crypto';
 import { and, desc, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
-import { orders, payments } from '../db/schema.ts';
-import { applyAuthoritativePaymentTransition } from './kushkiService.ts';
+import { commercialSettings, customers, orders, payments } from '../db/schema.ts';
+import { applyAuthoritativePaymentTransition } from './paymentService.ts';
 
 export function getPayphoneConfig() {
   const token = process.env['PAYPHONE_TOKEN']?.trim() || '';
+  const boxToken = process.env['PAYPHONE_BOX_TOKEN']?.trim() || token;
   const storeId = process.env['PAYPHONE_STORE_ID']?.trim() || '';
-  const baseUrl = (
+  const rawBaseUrl = (
     process.env['PAYPHONE_API_URL']?.trim() ||
     'https://pay.payphonetodoesposible.com'
-  ).replace(/\/$/, '');
+  )
+    .replace(/\/+$/, '')
+    .replace(/\/api$/i, '');
+  const baseUrl = /^https:\/\//i.test(rawBaseUrl)
+    ? rawBaseUrl
+    : 'https://pay.payphonetodoesposible.com';
 
   return {
     configured: Boolean(token && storeId),
+    boxConfigured: Boolean(boxToken && storeId),
     token,
+    boxToken,
     storeId,
     baseUrl,
+  };
+}
+
+export function normalizeEcuadorPhoneForPayphone(rawPhone: string): string {
+  const digits = rawPhone.replace(/\D/g, '');
+  if (!digits) {
+    throw new Error('VALIDATION:El pedido no tiene un número telefónico válido para PayPhone.');
+  }
+  if (digits.startsWith('593') && digits.length >= 11) {
+    return `+${digits}`;
+  }
+  if (digits.startsWith('0') && digits.length >= 9) {
+    return `+593${digits.slice(1)}`;
+  }
+  if (rawPhone.trim().startsWith('+') && digits.length >= 8) {
+    return `+${digits}`;
+  }
+  return `+593${digits}`;
+}
+
+export function parseAndValidateIdentification(raw: string): {
+  documentId: string;
+  identificationType: 1 | 2 | 3;
+} {
+  const cleaned = raw.replace(/[\s-]/g, '').trim().toUpperCase();
+  if (/^\d{10}$/.test(cleaned)) {
+    return { documentId: cleaned, identificationType: 1 };
+  }
+  if (/^\d{13}$/.test(cleaned)) {
+    return { documentId: cleaned, identificationType: 2 };
+  }
+  if (/^[A-Z0-9]{5,20}$/.test(cleaned)) {
+    return { documentId: cleaned, identificationType: 3 };
+  }
+  throw new Error(
+    'VALIDATION:Ingresa una cédula (10 dígitos), RUC (13 dígitos) o pasaporte válido.'
+  );
+}
+
+function computePayphoneAmounts(totalCents: number, taxRatePercent: number) {
+  const rate = Number.isFinite(taxRatePercent) && taxRatePercent > 0 ? taxRatePercent : 0;
+  if (rate <= 0) {
+    return {
+      amount: totalCents,
+      amountWithoutTax: totalCents,
+      amountWithTax: 0,
+      tax: 0,
+    };
+  }
+  const amountWithTax = Math.round(totalCents / (1 + rate / 100));
+  const tax = totalCents - amountWithTax;
+  return {
+    amount: totalCents,
+    amountWithoutTax: 0,
+    amountWithTax,
+    tax,
+  };
+}
+
+function buildClientTransactionId(orderNumber: string): string {
+  const cleanOrderNum = orderNumber.replace(/[^A-Za-z0-9]/g, '');
+  return `PP${cleanOrderNum.slice(-9)}${crypto
+    .randomBytes(2)
+    .toString('hex')
+    .toUpperCase()}`.slice(0, 15);
+}
+
+/**
+ * Prepares server-authoritative configuration for PayPhone's embedded
+ * Cajita de Pagos (PPaymentButtonBox v1.1) so customers can enter card
+ * details directly inside the storefront without touching our servers.
+ */
+export async function createPayphoneBoxSession(params: {
+  orderNumber: string;
+  idempotencyKey: string;
+  documentId: string;
+  appUrl: string;
+}) {
+  const cfg = getPayphoneConfig();
+  if (!cfg.boxConfigured) {
+    throw new Error(
+      'CONFIG_MISSING:PayPhone Cajita de Pagos requiere configurar PAYPHONE_TOKEN (o PAYPHONE_BOX_TOKEN) y PAYPHONE_STORE_ID en Secrets del servidor.'
+    );
+  }
+
+  const parsedDoc = parseAndValidateIdentification(params.documentId);
+
+  const [order] = await db
+    .select()
+    .from(orders)
+    .where(eq(orders.orderNumber, params.orderNumber))
+    .limit(1);
+  if (!order) {
+    throw new Error('NOT_FOUND:Pedido no encontrado.');
+  }
+  if (order.operationalStatus === 'CANCELADO') {
+    throw new Error('CONFLICT:Este pedido fue cancelado y no admite pagos.');
+  }
+  if (order.paymentStatus === 'APPROVED') {
+    throw new Error('CONFLICT:Este pedido ya registra un pago aprobado.');
+  }
+
+  const [customer] = await db
+    .select()
+    .from(customers)
+    .where(eq(customers.id, order.customerId))
+    .limit(1);
+  if (!customer || !customer.email || !customer.phone) {
+    throw new Error(
+      'VALIDATION:El pedido no tiene correo o teléfono del cliente registrados.'
+    );
+  }
+
+  const [settings] = await db
+    .select({ taxRatePercent: commercialSettings.taxRatePercent })
+    .from(commercialSettings)
+    .limit(1);
+  const taxRatePercent = settings?.taxRatePercent ?? 0;
+  const amounts = computePayphoneAmounts(order.totalCents, taxRatePercent);
+  const phoneNumber = normalizeEcuadorPhoneForPayphone(customer.phone);
+  const baseAppUrl = params.appUrl.replace(/\/$/, '');
+  const responseUrl = `${baseAppUrl}/?payphone=box`;
+
+  const existingByKey = await db
+    .select()
+    .from(payments)
+    .where(eq(payments.idempotencyKey, params.idempotencyKey))
+    .limit(1);
+
+  let paymentRow = existingByKey[0];
+
+  if (!paymentRow) {
+    const activeSession = await db
+      .select()
+      .from(payments)
+      .where(
+        and(
+          eq(payments.orderId, order.id),
+          eq(payments.provider, 'payphone'),
+          eq(payments.status, 'PROCESSING')
+        )
+      )
+      .orderBy(desc(payments.createdAt))
+      .limit(1);
+
+    if (activeSession[0] && activeSession[0].providerSessionId) {
+      paymentRow = activeSession[0];
+    }
+  }
+
+  if (!paymentRow || !paymentRow.providerSessionId) {
+    const clientTxId = buildClientTransactionId(order.orderNumber);
+    const [inserted] = await db
+      .insert(payments)
+      .values({
+        orderId: order.id,
+        provider: 'payphone',
+        paymentMethod: 'card',
+        status: 'PROCESSING',
+        amountCents: order.totalCents,
+        currency: 'USD',
+        idempotencyKey: params.idempotencyKey,
+        providerSessionId: clientTxId,
+        providerPayload: JSON.stringify({
+          mode: 'payphone_payment_box_v1.1',
+          identificationType: parsedDoc.identificationType,
+        }),
+        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+      })
+      .returning();
+    paymentRow = inserted;
+
+    await db
+      .update(orders)
+      .set({ paymentStatus: 'PROCESSING', updatedAt: new Date() })
+      .where(eq(orders.id, order.id));
+  }
+
+  return {
+    paymentId: paymentRow.id,
+    orderNumber: order.orderNumber,
+    token: cfg.boxToken,
+    storeId: cfg.storeId,
+    clientTransactionId: paymentRow.providerSessionId!,
+    amount: amounts.amount,
+    amountWithoutTax: amounts.amountWithoutTax,
+    amountWithTax: amounts.amountWithTax,
+    tax: amounts.tax,
+    service: 0,
+    tip: 0,
+    currency: 'USD' as const,
+    reference: `Lumina Velas ${order.orderNumber}`.slice(0, 100),
+    email: customer.email.trim(),
+    phoneNumber,
+    documentId: parsedDoc.documentId,
+    identificationType: parsedDoc.identificationType,
+    timeZone: -5,
+    lang: 'es' as const,
+    defaultMethod: 'card' as const,
+    responseUrl,
   };
 }
 
@@ -34,6 +242,9 @@ export async function createPayphoneSession(params: {
     .limit(1);
   if (!order) {
     throw new Error('NOT_FOUND:Pedido no encontrado.');
+  }
+  if (order.operationalStatus === 'CANCELADO') {
+    throw new Error('CONFLICT:Este pedido fue cancelado y no admite pagos.');
   }
   if (order.paymentStatus === 'APPROVED') {
     throw new Error('CONFLICT:Este pedido ya registra un pago aprobado.');
@@ -59,7 +270,7 @@ export async function createPayphoneSession(params: {
     .orderBy(desc(payments.createdAt))
     .limit(1);
 
-  if (activeSession[0] && activeSession[0].kushkiCheckoutUrl) {
+  if (activeSession[0] && activeSession[0].providerCheckoutUrl) {
     return activeSession[0];
   }
 
@@ -69,21 +280,26 @@ export async function createPayphoneSession(params: {
     );
   }
 
-  const cleanOrderNum = order.orderNumber.replace(/[^A-Za-z0-9]/g, '');
-  const clientTxId = `PP${cleanOrderNum.slice(-10)}${crypto
-    .randomBytes(2)
-    .toString('hex')
-    .toUpperCase()}`.slice(0, 15);
+  const [settings] = await db
+    .select({ taxRatePercent: commercialSettings.taxRatePercent })
+    .from(commercialSettings)
+    .limit(1);
+  const amounts = computePayphoneAmounts(
+    order.totalCents,
+    settings?.taxRatePercent ?? 0
+  );
+
+  const clientTxId = buildClientTransactionId(order.orderNumber);
 
   const baseAppUrl = params.appUrl.replace(/\/$/, '');
   const responseUrl = `${baseAppUrl}/?orden=${encodeURIComponent(order.orderNumber)}&payphone=1`;
   const cancellationUrl = `${baseAppUrl}/?orden=${encodeURIComponent(order.orderNumber)}&payphone=cancelled`;
 
   const payload = {
-    amount: order.totalCents,
-    amountWithoutTax: order.totalCents,
-    amountWithTax: 0,
-    tax: 0,
+    amount: amounts.amount,
+    amountWithoutTax: amounts.amountWithoutTax,
+    amountWithTax: amounts.amountWithTax,
+    tax: amounts.tax,
     service: 0,
     tip: 0,
     currency: 'USD',
@@ -134,9 +350,9 @@ export async function createPayphoneSession(params: {
       amountCents: order.totalCents,
       currency: 'USD',
       idempotencyKey: params.idempotencyKey,
-      kushkiSessionId: clientTxId,
-      kushkiTicketNumber: parsed.paymentId ? String(parsed.paymentId) : null,
-      kushkiCheckoutUrl: checkoutUrl,
+      providerSessionId: clientTxId,
+      providerTicketNumber: parsed.paymentId ? String(parsed.paymentId) : null,
+      providerCheckoutUrl: checkoutUrl,
       providerPayload: rawText,
       expiresAt: new Date(Date.now() + 15 * 60 * 1000),
     })
@@ -153,9 +369,10 @@ export async function createPayphoneSession(params: {
 /**
  * Authoritative server-to-server PayPhone V2/Confirm verification.
  * Never trusts redirect query parameters without calling PayPhone Confirm API.
+ * Supports lookup by clientTransactionId alone (standard Cajita de Pagos redirect).
  */
 export async function confirmPayphoneTransaction(params: {
-  orderNumber: string;
+  orderNumber?: string;
   id: number;
   clientTransactionId: string;
 }) {
@@ -166,35 +383,68 @@ export async function confirmPayphoneTransaction(params: {
     );
   }
 
-  const [order] = await db
-    .select()
-    .from(orders)
-    .where(eq(orders.orderNumber, params.orderNumber))
-    .limit(1);
-  if (!order) {
-    throw new Error('NOT_FOUND:Pedido no encontrado.');
+  let order: typeof orders.$inferSelect | undefined;
+  let payment: typeof payments.$inferSelect | undefined;
+
+  if (params.orderNumber) {
+    const [foundOrder] = await db
+      .select()
+      .from(orders)
+      .where(eq(orders.orderNumber, params.orderNumber))
+      .limit(1);
+    if (!foundOrder) {
+      throw new Error('NOT_FOUND:Pedido no encontrado.');
+    }
+    order = foundOrder;
+
+    const [foundPayment] = await db
+      .select()
+      .from(payments)
+      .where(
+        and(
+          eq(payments.orderId, foundOrder.id),
+          eq(payments.provider, 'payphone'),
+          eq(payments.providerSessionId, params.clientTransactionId)
+        )
+      )
+      .limit(1);
+    payment = foundPayment;
+  } else {
+    const [foundPayment] = await db
+      .select()
+      .from(payments)
+      .where(
+        and(
+          eq(payments.provider, 'payphone'),
+          eq(payments.providerSessionId, params.clientTransactionId)
+        )
+      )
+      .orderBy(desc(payments.createdAt))
+      .limit(1);
+    payment = foundPayment;
+
+    if (payment) {
+      const [foundOrder] = await db
+        .select()
+        .from(orders)
+        .where(eq(orders.id, payment.orderId))
+        .limit(1);
+      order = foundOrder;
+    }
   }
 
-  const [payment] = await db
-    .select()
-    .from(payments)
-    .where(
-      and(
-        eq(payments.orderId, order.id),
-        eq(payments.provider, 'payphone'),
-        eq(payments.kushkiSessionId, params.clientTransactionId)
-      )
-    )
-    .limit(1);
-
-  if (!payment) {
+  if (!payment || !order) {
     throw new Error(
       'NOT_FOUND:Transacción de PayPhone no asociada a este pedido.'
     );
   }
 
   if (payment.status === 'APPROVED') {
-    return { alreadyApproved: true, orderId: order.id };
+    return {
+      alreadyApproved: true,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+    };
   }
 
   const resp = await fetch(`${cfg.baseUrl}/api/button/V2/Confirm`, {
@@ -254,14 +504,15 @@ export async function confirmPayphoneTransaction(params: {
       ? 'CANCELLED'
       : 'DECLINED';
 
-  return applyAuthoritativePaymentTransition({
+  const outcome = await applyAuthoritativePaymentTransition({
     paymentId: payment.id,
     newStatus,
     referenceCode: String(
       confirmJson.authorizationCode || confirmJson.transactionId || params.id
     ),
     webhookEventId: `payphone_confirm_${params.id}_${confirmJson.statusCode ?? newStatus}`,
-    providerStatus: confirmJson.transactionStatus || String(confirmJson.statusCode ?? newStatus),
+    providerStatus:
+      confirmJson.transactionStatus || String(confirmJson.statusCode ?? newStatus),
     verifiedSignature: true,
     failureCode: isApproved ? null : String(confirmJson.statusCode ?? 'PP_DECLINED'),
     failureReason: isApproved
@@ -273,4 +524,9 @@ export async function confirmPayphoneTransaction(params: {
     rawPayload: rawText,
     changedBy: 'payphone_v2_confirm',
   });
+
+  return {
+    ...outcome,
+    orderNumber: order.orderNumber,
+  };
 }

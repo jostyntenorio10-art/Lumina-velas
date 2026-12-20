@@ -137,13 +137,33 @@ export interface DynamicBankAccountInfo {
 }
 
 export interface PaymentConfigInfo {
-  kushkiConfigured: boolean;
-  kushkiEnvironment: 'sandbox' | 'production';
-  kushkiPublicKeyConfigured: boolean;
-  kushkiMerchantIdConfigured: boolean;
   payphoneConfigured: boolean;
-  webhookConfigured: boolean;
+  payphoneBoxConfigured?: boolean;
   supportedMethods: string[];
+}
+
+export interface PayphoneBoxConfigResponse {
+  paymentId: number;
+  orderNumber: string;
+  token: string;
+  storeId: string;
+  clientTransactionId: string;
+  amount: number;
+  amountWithoutTax: number;
+  amountWithTax: number;
+  tax: number;
+  service: number;
+  tip: number;
+  currency: 'USD';
+  reference: string;
+  email: string;
+  phoneNumber: string;
+  documentId: string;
+  identificationType: 1 | 2 | 3;
+  timeZone: number;
+  lang: 'es';
+  defaultMethod: 'card';
+  responseUrl: string;
 }
 
 export interface CatalogResponse {
@@ -181,9 +201,9 @@ export interface PaymentAttemptInfo {
   status: PaymentStatus;
   amountCents: number;
   currency: string;
-  kushkiSessionId: string | null;
-  kushkiTicketNumber: string | null;
-  kushkiCheckoutUrl: string | null;
+  providerSessionId: string | null;
+  providerTicketNumber: string | null;
+  providerCheckoutUrl: string | null;
   bankName: string | null;
   transferReference: string | null;
   cashPin: string | null;
